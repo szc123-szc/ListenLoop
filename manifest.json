@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ListenLoop",
+  "version": "0.4.0",
+  "description": "配合 YouTube 网页版逐句精听的纯本地离线英语学习扩展：字幕精听、短语检测、离线生词本与三阶段复习",
+  "permissions": ["storage"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["src/page-bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": [
+        "src/subtitle-parser.js",
+        "src/dict-service.js",
+        "src/vocab-store.js",
+        "src/review-engine.js",
+        "src/liquid-glass.js",
+        "src/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["src/panel.css", "data/dict.json", "data/phrases.json"],
+      "matches": ["https://www.youtube.com/*"]
+    }
+  ]
+}

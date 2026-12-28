@@ -1,0 +1,1622 @@
+:host {
+  all: initial;
+  font-family: -apple-system, "SF Pro", "PingFang SC", sans-serif;
+  color: rgba(255, 255, 255, 0.92);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Hidden utility: hidden modules occupy zero screen space */
+.ytlh-hidden {
+  display: none !important;
+}
+
+/* Liquid Glass draggable & left-edge resizable dark module window */
+/* Note: SVG displacement backdrop-filter is attached dynamically by liquid-glass.js to visible module shells & collect modal only */
+.ytlh-panel {
+  position: fixed;
+  top: 64px;
+  left: calc(100vw - 392px);
+  width: 380px;
+  height: calc(100vh - 76px);
+  z-index: 2147483641;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: linear-gradient(
+    160deg,
+    rgba(28, 32, 42, 0.72) 0%,
+    rgba(16, 19, 27, 0.78) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.ytlh-module-detect {
+  height: auto;
+  max-height: min(420px, calc(100vh - 96px));
+}
+
+.ytlh-key-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ytlh-panel.is-floating {
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 10px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.ytlh-panel.is-interacting {
+  user-select: none;
+}
+
+.ytlh-panel.is-interacting .ytlh-body,
+.ytlh-panel.is-interacting .ytlh-controls,
+.ytlh-panel.is-interacting .ytlh-tabs {
+  pointer-events: none;
+}
+
+/* Left-edge resize grab handle */
+.ytlh-resize-handle {
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 15;
+  background: transparent;
+}
+
+.ytlh-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 3px;
+  height: 44px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 150ms ease, height 150ms ease;
+}
+
+.ytlh-resize-handle:hover::after,
+.ytlh-panel.is-resizing .ytlh-resize-handle::after {
+  background: #0A84FF;
+  height: 68px;
+}
+
+/* Draggable header */
+.ytlh-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 15px 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.ytlh-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ytlh-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ytlh-drag-grip {
+  color: rgba(255, 255, 255, 0.32);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -1px;
+  flex-shrink: 0;
+}
+
+.ytlh-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  color: rgba(255, 255, 255, 0.96);
+  white-space: nowrap;
+}
+
+.ytlh-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.18);
+  border: 1px solid rgba(10, 132, 255, 0.32);
+  color: #8cc4ff;
+  white-space: nowrap;
+}
+
+.ytlh-meta {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ytlh-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  cursor: default;
+}
+
+.ytlh-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.84);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.ytlh-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.ytlh-icon-btn:active {
+  transform: scale(0.95);
+}
+
+/* iOS Segmented Control Tab Bar (字幕 / 生词本) */
+.ytlh-tabs {
+  display: flex;
+  align-items: center;
+  margin: 10px 12px 6px;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+  flex-shrink: 0;
+}
+
+.ytlh-tab-btn {
+  position: relative;
+  flex: 1;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.64);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.ytlh-tab-btn:hover {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ytlh-tab-btn.is-active {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+/* Stage 2 playback & mode toolbar */
+.ytlh-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 12px 10px;
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.ytlh-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ytlh-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.ytlh-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.ytlh-ctrl-btn:active {
+  transform: scale(0.96);
+}
+
+.ytlh-ctrl-btn.is-on {
+  background: rgba(10, 132, 255, 0.26);
+  border-color: rgba(10, 132, 255, 0.65);
+  color: #dceeff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.ytlh-ctrl-btn.is-blind-on {
+  background: rgba(255, 159, 10, 0.24);
+  border-color: rgba(255, 159, 10, 0.65);
+  color: #ffe3b3;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Status banner inside panel */
+.ytlh-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  background: rgba(10, 132, 255, 0.14);
+  border-bottom: 1px solid rgba(10, 132, 255, 0.24);
+  font-size: 11.5px;
+  color: #a4d0ff;
+  flex-shrink: 0;
+}
+
+.ytlh-banner.is-blind {
+  background: rgba(255, 159, 10, 0.14);
+  border-bottom-color: rgba(255, 159, 10, 0.28);
+  color: #ffd694;
+}
+
+/* Global toast notification inside Shadow DOM */
+.ytlh-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  max-width: min(440px, calc(100vw - 32px));
+  z-index: 2147483647;
+  padding: 9px 18px;
+  border-radius: 9999px;
+  background: rgba(20, 32, 52, 0.92);
+  border: 1px solid rgba(10, 132, 255, 0.52);
+  color: #edf5ff;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+}
+
+.ytlh-toast.is-warn {
+  background: rgba(54, 38, 18, 0.92);
+  border-color: rgba(255, 159, 10, 0.55);
+  color: #ffe3b8;
+}
+
+/* Main scrollable area — NO backdrop-filter / SVG refraction here for 60fps scrolling */
+.ytlh-body {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.ytlh-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ytlh-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ytlh-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+}
+
+.ytlh-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* Status / Empty / Error box */
+.ytlh-status {
+  margin: 20px 4px;
+  padding: 18px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.055);
+  text-align: center;
+}
+
+.ytlh-status-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.ytlh-status-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ytlh-status-actions {
+  margin-top: 14px;
+}
+
+/* Pill Buttons — Primary #0A84FF */
+.ytlh-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  background: #0A84FF;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow:
+    0 4px 14px rgba(10, 132, 255, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.ytlh-primary-btn:hover {
+  background: #2192ff;
+  box-shadow:
+    0 6px 18px rgba(10, 132, 255, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.ytlh-primary-btn:active {
+  transform: scale(0.97);
+}
+
+.ytlh-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.ytlh-secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.ytlh-secondary-btn:active {
+  transform: scale(0.97);
+}
+
+.ytlh-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 69, 58, 0.38);
+  border-radius: 9999px;
+  background: rgba(255, 69, 58, 0.14);
+  color: #ff9a94;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-danger-btn:hover {
+  background: rgba(255, 69, 58, 0.26);
+  border-color: rgba(255, 69, 58, 0.62);
+  color: #ffd0cd;
+}
+
+.ytlh-diag {
+  margin-top: 12px;
+  text-align: left;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.ytlh-diag summary {
+  cursor: pointer;
+  color: #7cc0ff;
+}
+
+.ytlh-diag pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* Subtitle sentence cards: 14px radius, translucent white fill, Apple Blue active + left bar, 150ms transition */
+/* Zero backdrop-filter here for optimal scroll performance */
+.ytlh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ytlh-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 13px 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ytlh-item::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 9999px;
+  background: transparent;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ytlh-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.ytlh-item.is-active {
+  background: rgba(10, 132, 255, 0.18);
+  border-color: rgba(10, 132, 255, 0.45);
+  box-shadow:
+    0 4px 16px rgba(10, 132, 255, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.ytlh-item.is-active::before {
+  background: #0A84FF;
+  box-shadow: 0 0 8px rgba(10, 132, 255, 0.78);
+}
+
+.ytlh-item.is-paused-end::before {
+  background: #FF9F0A;
+  box-shadow: 0 0 8px rgba(255, 159, 10, 0.72);
+}
+
+.ytlh-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+  user-select: none;
+  transition: color 150ms ease;
+}
+
+.ytlh-item-meta:hover {
+  color: #8cc4ff;
+}
+
+.ytlh-item.is-active .ytlh-item-meta {
+  color: #7cc0ff;
+  font-weight: 500;
+}
+
+.ytlh-item-text {
+  font-size: 14px;
+  line-height: 1.62;
+  color: rgba(255, 255, 255, 0.86);
+  word-break: break-word;
+  user-select: text;
+  cursor: text;
+}
+
+.ytlh-item.is-active .ytlh-item-text {
+  color: #ffffff;
+  font-weight: 500;
+}
+
+/* Clickable English word spans inside subtitle text */
+.ytlh-word {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0 2px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-word:hover {
+  background: rgba(10, 132, 255, 0.34);
+  color: #ffffff;
+}
+
+.ytlh-word.is-saved {
+  border-bottom: 1px dashed rgba(10, 132, 255, 0.85);
+}
+
+/* Stage 3+: Detected phrases underlined inside subtitle sentence */
+.ytlh-detected-phrase {
+  border-bottom: 2px solid #0A84FF;
+  background: rgba(10, 132, 255, 0.16);
+  border-radius: 4px;
+  padding-bottom: 1px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ytlh-detected-phrase.is-focused-phrase {
+  border-bottom-color: #FF9F0A;
+  background: rgba(255, 159, 10, 0.24);
+}
+
+.ytlh-list.is-blind .ytlh-detected-phrase {
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* Blind listening mode */
+.ytlh-list.is-blind .ytlh-item {
+  cursor: pointer;
+}
+
+.ytlh-list.is-blind .ytlh-item-text {
+  color: transparent !important;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.14) 18px,
+    transparent 18px,
+    transparent 24px
+  );
+  background-size: 100% 10px;
+  background-repeat: repeat-y;
+  background-position: 0 6px;
+  border-radius: 4px;
+  user-select: none;
+  cursor: pointer;
+}
+
+.ytlh-list.is-blind .ytlh-word {
+  pointer-events: none;
+  border-bottom: none;
+}
+
+.ytlh-list.is-blind .ytlh-item.is-active .ytlh-item-text {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(10, 132, 255, 0.38) 0px,
+    rgba(10, 132, 255, 0.38) 18px,
+    transparent 18px,
+    transparent 24px
+  );
+  background-size: 100% 10px;
+  background-repeat: repeat-y;
+  background-position: 0 6px;
+}
+
+/* Stage 3: Vocab Book Tab */
+.ytlh-vocab-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 12px 10px;
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.ytlh-vocab-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Inputs: 12px border radius + Apple Blue focus glow */
+.ytlh-input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.ytlh-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.ytlh-input:focus {
+  border-color: #0A84FF;
+  background: rgba(0, 0, 0, 0.38);
+  box-shadow: 0 0 0 3.5px rgba(10, 132, 255, 0.32);
+}
+
+.ytlh-vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ytlh-vocab-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ytlh-vocab-card:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.ytlh-vocab-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-vocab-term {
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+  word-break: break-word;
+}
+
+.ytlh-vocab-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ytlh-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.84);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.ytlh-vocab-meaning {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #8cc4ff;
+  word-break: break-word;
+}
+
+.ytlh-vocab-meaning.is-empty {
+  color: rgba(255, 255, 255, 0.44);
+  font-style: italic;
+}
+
+.ytlh-vocab-sentence {
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.74);
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  border-left: 2.5px solid rgba(10, 132, 255, 0.55);
+  word-break: break-word;
+}
+
+.ytlh-vocab-sentence mark {
+  background: rgba(10, 132, 255, 0.32);
+  color: #ffffff;
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+.ytlh-vocab-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.ytlh-source-link {
+  color: #64b2ff;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  flex: 1;
+  transition: color 150ms ease;
+}
+
+.ytlh-source-link:hover {
+  text-decoration: underline;
+  color: #99ceff;
+}
+
+.ytlh-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ytlh-edit-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ytlh-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* Stage 4: Saved user sentences history inside vocab cards */
+.ytlh-vocab-history {
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.ytlh-vocab-history summary {
+  cursor: pointer;
+  color: #7cc0ff;
+  user-select: none;
+}
+
+.ytlh-vocab-history-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: rgba(255, 255, 255, 0.84);
+  line-height: 1.45;
+}
+
+.ytlh-vocab-review-badge {
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.18);
+  border: 1px solid rgba(10, 132, 255, 0.32);
+  color: #8cc4ff;
+  white-space: nowrap;
+}
+
+/* Stage 4: Review Mode UI */
+.ytlh-review-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 2px 12px;
+}
+
+.ytlh-review-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ytlh-review-progress-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ytlh-review-progress-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ytlh-review-step-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.ytlh-review-step-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.54);
+}
+
+.ytlh-review-step-pill.is-current {
+  background: rgba(10, 132, 255, 0.28);
+  border: 1px solid rgba(10, 132, 255, 0.5);
+  color: #e2f1ff;
+  font-weight: 600;
+}
+
+.ytlh-review-step-pill.is-done {
+  background: rgba(48, 209, 88, 0.18);
+  color: #7ee89d;
+}
+
+.ytlh-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ytlh-review-term {
+  font-size: 21px;
+  font-weight: 700;
+  color: #ffffff;
+  word-break: break-word;
+  letter-spacing: -0.2px;
+}
+
+.ytlh-review-sub {
+  font-size: 12.5px;
+  color: #8cc4ff;
+  line-height: 1.5;
+}
+
+.ytlh-review-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ytlh-review-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.ytlh-review-opt:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(10, 132, 255, 0.55);
+}
+
+.ytlh-review-opt:disabled {
+  cursor: default;
+}
+
+.ytlh-review-opt.is-correct {
+  background: rgba(48, 209, 88, 0.18);
+  border-color: rgba(48, 209, 88, 0.65);
+  color: #b7f7c8;
+  font-weight: 600;
+}
+
+.ytlh-review-opt.is-wrong {
+  background: rgba(255, 69, 58, 0.18);
+  border-color: rgba(255, 69, 58, 0.65);
+  color: #ffc2be;
+}
+
+.ytlh-review-opt-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ytlh-review-cloze {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 14px;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.9);
+  word-break: break-word;
+}
+
+.ytlh-review-blank {
+  display: inline-block;
+  min-width: 72px;
+  padding: 0 8px;
+  margin: 0 2px;
+  border-bottom: 2px solid #0A84FF;
+  color: #7cc0ff;
+  font-weight: 600;
+  text-align: center;
+}
+
+.ytlh-review-blank.is-correct {
+  border-bottom-color: #30D158;
+  color: #7ee89d;
+}
+
+.ytlh-review-blank.is-wrong {
+  border-bottom-color: #FF453A;
+  color: #ff9a94;
+}
+
+.ytlh-textarea {
+  width: 100%;
+  min-height: 80px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 13px;
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.ytlh-textarea::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.ytlh-textarea:focus {
+  border-color: #0A84FF;
+  background: rgba(0, 0, 0, 0.38);
+  box-shadow: 0 0 0 3.5px rgba(10, 132, 255, 0.32);
+}
+
+.ytlh-review-feedback {
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ytlh-review-feedback.is-ok {
+  background: rgba(48, 209, 88, 0.14);
+  border: 1px solid rgba(48, 209, 88, 0.42);
+  color: #a4f4ba;
+}
+
+.ytlh-review-feedback.is-err {
+  background: rgba(255, 69, 58, 0.14);
+  border: 1px solid rgba(255, 69, 58, 0.42);
+  color: #ffb8b3;
+}
+
+.ytlh-review-feedback.is-info {
+  background: rgba(10, 132, 255, 0.14);
+  border: 1px solid rgba(10, 132, 255, 0.38);
+  color: #b5d8ff;
+}
+
+.ytlh-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ytlh-progress-pill {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.16);
+  border: 1px solid rgba(10, 132, 255, 0.34);
+  color: #96ccff;
+  white-space: nowrap;
+}
+
+/* Stage 3: Vocab Collect Modal Card — 24px glass radius + liquid-glass SVG filter (works standalone above all modules) */
+.ytlh-card-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(6, 9, 15, 0.48);
+}
+
+.ytlh-card {
+  width: min(410px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 32px));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 24px;
+  background: linear-gradient(
+    155deg,
+    rgba(32, 37, 50, 0.78) 0%,
+    rgba(17, 21, 30, 0.86) 100%
+  );
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.65),
+    0 8px 20px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.ytlh-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.ytlh-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ytlh-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.ytlh-field-label {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.ytlh-lemma-pill {
+  padding: 3px 10px;
+  border: 1px solid rgba(10, 132, 255, 0.48);
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.2);
+  color: #9eceff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-lemma-pill:hover {
+  background: rgba(10, 132, 255, 0.36);
+  color: #ffffff;
+}
+
+.ytlh-match-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid rgba(10, 132, 255, 0.36);
+  border-radius: 14px;
+  background: rgba(10, 132, 255, 0.14);
+}
+
+.ytlh-match-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ytlh-match-phrase {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e4f2ff;
+  word-break: break-word;
+}
+
+.ytlh-match-meaning {
+  font-size: 11.5px;
+  color: #96ccff;
+  word-break: break-word;
+}
+
+.ytlh-card-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.ytlh-card-warn {
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(255, 159, 10, 0.16);
+  border: 1px solid rgba(255, 159, 10, 0.46);
+  color: #ffd99e;
+  font-size: 11.5px;
+}
+
+.ytlh-card-context {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ytlh-card-sentence {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.86);
+  word-break: break-word;
+}
+
+.ytlh-card-video {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ytlh-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* Stage 3+: Phrase detection container (both inline drawer in windowed mode & standalone in fullscreen) */
+.ytlh-detect-drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  background: rgba(12, 16, 26, 0.56);
+  border-top: 1px solid rgba(10, 132, 255, 0.34);
+  flex-shrink: 0;
+}
+
+.ytlh-detect-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.ytlh-detect-drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ytlh-detect-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.ytlh-detect-sentence-preview {
+  padding: 9px 13px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(0, 0, 0, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  word-break: break-word;
+  flex-shrink: 0;
+}
+
+.ytlh-detect-list {
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.ytlh-detect-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 11px 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ytlh-detect-item::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 9999px;
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+
+.ytlh-detect-item:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.ytlh-detect-item.is-focused {
+  background: rgba(10, 132, 255, 0.18);
+  border-color: rgba(10, 132, 255, 0.48);
+}
+
+.ytlh-detect-item.is-focused::before {
+  background: #FF9F0A;
+}
+
+.ytlh-detect-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-detect-phrase {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.ytlh-detect-surface {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ytlh-detect-meaning {
+  font-size: 11.5px;
+  color: #8cc4ff;
+  line-height: 1.4;
+}
+
+.ytlh-detect-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.ytlh-detect-hint {
+  padding: 6px 13px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+}
+
+/* Footer with shortcut legend, counter & right-end minimize button */
+.ytlh-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px 11px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+  flex-shrink: 0;
+}
+
+.ytlh-footer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-footer-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ytlh-footer-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-footer-min-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.8);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.ytlh-footer-min-btn:hover {
+  background: rgba(10, 132, 255, 0.24);
+  border-color: rgba(10, 132, 255, 0.55);
+  color: #ffffff;
+}
+
+.ytlh-footer-min-btn:active {
+  transform: scale(0.92);
+}
+
+.ytlh-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.56);
+  flex: 1;
+}
+
+.ytlh-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 10px;
+}
+
+/* Single Unified Circular Liquid Glass Floating Orb (shared by minimized panel & minimized shortcut bar) */
+.ytlh-orb {
+  position: fixed;
+  width: 46px;
+  height: 46px;
+  z-index: 2147483645;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(
+    145deg,
+    rgba(36, 42, 56, 0.72) 0%,
+    rgba(18, 22, 32, 0.8) 100%
+  );
+  color: rgba(255, 255, 255, 0.94);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.ytlh-orb:hover {
+  border-color: rgba(10, 132, 255, 0.72);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.58),
+    0 0 0 3px rgba(10, 132, 255, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  transform: scale(1.04);
+}
+
+.ytlh-orb.is-dragging {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+
+.ytlh-orb svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+  pointer-events: none;
+}
+
+.ytlh-orb-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0A84FF;
+  box-shadow: 0 0 8px rgba(10, 132, 255, 0.9);
+  pointer-events: none;
+}
