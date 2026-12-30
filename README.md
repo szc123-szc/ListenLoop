@@ -35,15 +35,7 @@
 
 ## 界面截图
 
-> 截图整理中，后续可替换以下占位路径（建议存放于 `docs/screenshots/`）：
-
-| 窗口模式 · 字幕精听与短语检测 | 全屏模式 · 独立液态玻璃模块 |
-| :---: | :---: |
-| ![窗口模式截图占位](docs/screenshots/windowed-subtitles.png) | ![全屏模式截图占位](docs/screenshots/fullscreen-module.png) |
-
-| 点词 / 划短语收藏弹窗 | 纯离线三阶段复习模式 |
-| :---: | :---: |
-| ![收藏弹窗截图占位](docs/screenshots/collect-card.png) | ![三阶段复习截图占位](docs/screenshots/review-mode.png) |
+界面截图整理中。
 
 ---
 
@@ -53,8 +45,9 @@
 
 1. 下载或克隆本仓库到本地目录：
    ```bash
-   git clone https://github.com/<your-username>/ListenLoop.git
+   git clone https://github.com/szc123-szc/ListenLoop.git
    ```
+   不用 Git 也可以点仓库页 Code → Download ZIP，解压后同样加载解压缩的扩展。
 2. 在 Edge 地址栏打开 `edge://extensions`（Chrome 请打开 `chrome://extensions`）。
 3. 开启页面左侧或右上角的 **「开发人员模式」**。
 4. 点击 **「加载解压缩的扩展」**，选择刚刚下载的 `ListenLoop` 项目根目录（包含 `manifest.json` 的文件夹）。
