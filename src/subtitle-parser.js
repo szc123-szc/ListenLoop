@@ -275,22 +275,32 @@
   }
 
   /**
-   * Parse YouTube XML timedtext (<text start=".." dur=".."> or <p t=".." d="..">).
+   * Parse YouTube XML / SRV3 timedtext (<timedtext format="3"><p t=".." d=".."><s>..</s></p> or <text start=".." dur="..">).
    */
   function parseXmlToRawCues(bodyText) {
     const rawCues = [];
+
+    // Helper: preserve spacing inside <s> word spans (YouTube srv3 puts spaces inside <s>)
+    function stripTimedtextInner(inner) {
+      return cleanSubtitleText(
+        String(inner || '')
+          .replace(/<\/?s\b[^>]*>/gi, '')
+          .replace(/<br\s*\/?>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+      );
+    }
 
     const pRegex = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
     let match;
     while ((match = pRegex.exec(bodyText)) !== null) {
       const attrs = match[1];
       const inner = match[2];
-      const tMatch = attrs.match(/\bt="(\d+)"/);
+      const tMatch = attrs.match(/\bt=["']([\d.]+)["']/i);
       if (!tMatch) continue;
-      const dMatch = attrs.match(/\bd="(\d+)"/);
+      const dMatch = attrs.match(/\bd=["']([\d.]+)["']/i);
       const startMs = Number(tMatch[1]);
       const durMs = dMatch ? Number(dMatch[1]) : 2500;
-      const stripped = cleanSubtitleText(inner.replace(/<[^>]+>/g, ''));
+      const stripped = stripTimedtextInner(inner);
       if (!stripped) continue;
       rawCues.push({
         start: startMs / 1000,
@@ -307,17 +317,61 @@
     while ((match = textRegex.exec(bodyText)) !== null) {
       const attrs = match[1];
       const inner = match[2];
-      const startMatch = attrs.match(/\bstart="([\d.]+)"/);
+      const startMatch = attrs.match(/\bstart=["']([\d.]+)["']/i);
       if (!startMatch) continue;
-      const durMatch = attrs.match(/\bdur="([\d.]+)"/);
+      const durMatch = attrs.match(/\bdur=["']([\d.]+)["']/i);
       const start = parseFloat(startMatch[1]);
       const dur = durMatch ? parseFloat(durMatch[1]) : 2.5;
-      const stripped = cleanSubtitleText(inner.replace(/<[^>]+>/g, ''));
+      const stripped = stripTimedtextInner(inner);
       if (!stripped) continue;
       rawCues.push({
         start,
         end: start + Math.max(dur, 0.3),
         text: stripped
+      });
+    }
+
+    return normalizeCueTimings(rawCues);
+  }
+
+  /**
+   * Parse WebVTT (fmt=vtt) timedtext payloads into ordered cleaned raw cues.
+   */
+  function parseVttToRawCues(bodyText) {
+    const rawCues = [];
+    const blocks = String(bodyText || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+
+    function parseVttTime(ts) {
+      const parts = String(ts || '').trim().split(':');
+      if (parts.length === 3) {
+        return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + parseFloat(parts[2]);
+      }
+      if (parts.length === 2) {
+        return Number(parts[0]) * 60 + parseFloat(parts[1]);
+      }
+      return NaN;
+    }
+
+    for (let i = 0; i < blocks.length; i++) {
+      const lines = blocks[i].split('\n').map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) continue;
+      if (lines[0].startsWith('WEBVTT') || lines[0].startsWith('NOTE') || lines[0].startsWith('STYLE')) {
+        continue;
+      }
+      const timeIdx = lines.findIndex((l) => l.includes('-->'));
+      if (timeIdx < 0) continue;
+      const m = lines[timeIdx].match(/([\d:.]+)\s*-->\s*([\d:.]+)/);
+      if (!m) continue;
+      const start = parseVttTime(m[1]);
+      const end = parseVttTime(m[2]);
+      if (!Number.isFinite(start)) continue;
+      const textLines = lines.slice(timeIdx + 1).join(' ').replace(/<[^>]+>/g, '');
+      const cleaned = cleanSubtitleText(textLines);
+      if (!cleaned) continue;
+      rawCues.push({
+        start,
+        end: Number.isFinite(end) && end > start ? end : start + 2.5,
+        text: cleaned
       });
     }
 
@@ -478,11 +532,35 @@
     return mergeStrandedFragments(sentences);
   }
 
+  function detectSubtitleFormat(bodyText, fmt) {
+    const trimmed = String(bodyText || '').trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json3';
+    if (trimmed.startsWith('WEBVTT')) return 'vtt';
+    if (trimmed.startsWith('<')) {
+      if (/format=["']3["']|<p\b/i.test(trimmed)) return 'srv3';
+      return 'xml';
+    }
+    const lower = String(fmt || '').toLowerCase();
+    if (lower === 'json3' || lower === 'srv3' || lower === 'xml' || lower === 'vtt') return lower;
+    return 'unknown';
+  }
+
   function parseSubtitles(bodyText, fmt) {
     if (!bodyText || !bodyText.trim()) return [];
-    const trimmed = bodyText.trim();
-    const isJson = fmt === 'json3' || trimmed.startsWith('{');
-    const rawCues = isJson ? parseJson3ToRawCues(trimmed) : parseXmlToRawCues(trimmed);
+    let trimmed = bodyText.trim();
+    // Strip optional XSSI prefix if ever present
+    if (trimmed.startsWith(")]}'")) {
+      trimmed = trimmed.replace(/^\)\]\}'\s*/, '');
+    }
+    const detectedFmt = detectSubtitleFormat(trimmed, fmt);
+    let rawCues;
+    if (detectedFmt === 'json3') {
+      rawCues = parseJson3ToRawCues(trimmed);
+    } else if (detectedFmt === 'vtt') {
+      rawCues = parseVttToRawCues(trimmed);
+    } else {
+      rawCues = parseXmlToRawCues(trimmed);
+    }
     return mergeCuesIntoSentences(rawCues);
   }
 
@@ -500,8 +578,10 @@
   const api = {
     cleanSubtitleText,
     endsWithUnfinishedFragment,
+    detectSubtitleFormat,
     parseJson3ToRawCues,
     parseXmlToRawCues,
+    parseVttToRawCues,
     mergeCuesIntoSentences,
     parseSubtitles,
     formatTimestamp

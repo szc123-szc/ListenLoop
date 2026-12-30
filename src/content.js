@@ -46,6 +46,10 @@
   const DEFAULT_TOP = 64;
   const EDGE_MARGIN = 12;
   const MIN_VISIBLE_HEIGHT = 260;
+  const SUBTITLE_RETRY_MAX = 3;
+  const SUBTITLE_RETRY_DELAY_MS = 2000;
+  const AD_END_SETTLE_DELAY_MS = 350;
+  const DURATION_CHANGE_THRESHOLD_SEC = 1.5;
 
   const LEARNING_SHORTCUT_CODES = new Set([
     'Space',
@@ -54,7 +58,6 @@
     'KeyR',
     'ArrowRight',
     'ArrowLeft',
-    'KeyS',
     'KeyV'
   ]);
 
@@ -117,6 +120,16 @@
     rafId: null,
     manualScrollUntil: 0,
     interceptedCache: new Map(),
+
+    // Ad-transition, auto-retry & video duration/id change lifecycle
+    adPlaying: false,
+    subtitleRetryCount: 0,
+    subtitleRetryTimer: null,
+    adEndReloadTimer: null,
+    lastForceReinitAt: 0,
+    lastVideoDuration: NaN,
+    observedPlayerEl: null,
+    adClassObserver: null,
 
     // Stage 2: Playback & Blind Listening state machine
     pauseMode: 'sentence', // 'sentence' (default) | 'continuous'
@@ -672,6 +685,11 @@
     return state.activeView === 'subtitles' || (!state.isFullscreen && state.activeView === 'detect');
   }
 
+  function isSyncLoopNeeded() {
+    if (!state.isWatchPage || state.statusType !== 'ready' || state.sentences.length === 0) return false;
+    return isSubtitleSyncActive() || state.pauseMode === 'sentence';
+  }
+
   function onVideoSeeked() {
     if (!state.isWatchPage || state.statusType !== 'ready' || state.sentences.length === 0) return;
     if (Date.now() < state.internalSeekGuardUntil) return;
@@ -690,11 +708,11 @@
     if (state.detectPausedVideo && Date.now() >= state.internalPlayGuardUntil) {
       state.detectPausedVideo = false;
     }
-    if (!isSubtitleSyncActive()) return;
+    if (!state.isWatchPage || state.statusType !== 'ready' || state.sentences.length === 0) return;
     if (Date.now() < state.internalPlayGuardUntil) return;
 
     if (state.pauseMode === 'sentence' && state.pausedAtSentenceIndex >= 0) {
-      const video = state.boundVideoEl;
+      const video = state.boundVideoEl || getVideoElement();
       const parkedSentence = state.sentences[state.pausedAtSentenceIndex];
       if (video && parkedSentence && video.currentTime >= parkedSentence.end - 0.15) {
         const nextIdx = state.pausedAtSentenceIndex + 1;
@@ -705,6 +723,163 @@
     }
   }
 
+  function isAdShowingInDom() {
+    const player = document.getElementById('movie_player');
+    if (!player) return false;
+    return (
+      player.classList.contains('ad-showing') ||
+      player.classList.contains('ad-interrupting')
+    );
+  }
+
+  function clearSubtitleTimers() {
+    if (state.subtitleRetryTimer) {
+      clearTimeout(state.subtitleRetryTimer);
+      state.subtitleRetryTimer = null;
+    }
+    if (state.adEndReloadTimer) {
+      clearTimeout(state.adEndReloadTimer);
+      state.adEndReloadTimer = null;
+    }
+  }
+
+  function clearPageBridgeCache(videoId) {
+    window.postMessage(
+      {
+        source: MSG_SOURCE_CONTENT,
+        type: 'CLEAR_SUBTITLE_CACHE',
+        payload: { videoId: videoId || '' }
+      },
+      '*'
+    );
+  }
+
+  function renderAdWaitingState(diagnostics) {
+    state.loading = true;
+    state.statusType = 'loading';
+    state.statusTitle = '广告播放中';
+    state.statusDesc = '广告结束后将自动重新获取正文字幕...';
+    if (Array.isArray(diagnostics)) {
+      state.diagnostics = diagnostics;
+    }
+    renderSubtitlesView();
+    if (state.activeView === 'detect') {
+      state.pendingDetectAfterLoad = true;
+      renderDetectLoadingState('广告播放中，正文开始后自动扫描短语...');
+    }
+  }
+
+  function onVideoDurationChange() {
+    if (!state.isWatchPage || !state.videoId) return;
+    const video = state.boundVideoEl || getVideoElement();
+    if (!video) return;
+    const dur = video.duration;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+
+    const adNow = state.adPlaying || isAdShowingInDom();
+    if (adNow) {
+      state.lastVideoDuration = dur;
+      return;
+    }
+
+    if (!Number.isFinite(state.lastVideoDuration) || state.lastVideoDuration <= 0) {
+      state.lastVideoDuration = dur;
+      return;
+    }
+
+    if (Math.abs(dur - state.lastVideoDuration) > DURATION_CHANGE_THRESHOLD_SEC) {
+      state.lastVideoDuration = dur;
+      if (Date.now() - state.lastForceReinitAt < 1200) {
+        return;
+      }
+      reinitializeSubtitlesForCurrentVideo({
+        forceRefresh: true,
+        reason: 'duration-changed'
+      });
+    }
+  }
+
+  function handleAdStateTransition(isNowAd, sourceTag) {
+    const nextAd = Boolean(isNowAd);
+    const prevAd = state.adPlaying;
+    state.adPlaying = nextAd;
+
+    if (!state.isWatchPage || !state.videoId) return;
+
+    if (nextAd) {
+      // Entering ad: stop retry timer so we don't burn retry attempts against the ad player
+      clearSubtitleTimers();
+      const video = getVideoElement();
+      if (video && Number.isFinite(video.duration) && video.duration > 0) {
+        state.lastVideoDuration = video.duration;
+      }
+      if (state.statusType !== 'ready') {
+        renderAdWaitingState(state.diagnostics);
+      }
+      return;
+    }
+
+    if (prevAd && !nextAd) {
+      // Ad ended -> main content started: purge stale caches and force fresh captionTracks + subtitle load
+      const vid = state.videoId;
+      state.interceptedCache.delete(vid);
+      clearPageBridgeCache(vid);
+      clearSubtitleTimers();
+      state.subtitleRetryCount = 0;
+
+      state.adEndReloadTimer = setTimeout(() => {
+        state.adEndReloadTimer = null;
+        if (!state.isWatchPage || state.videoId !== vid) return;
+        if (state.adPlaying || isAdShowingInDom()) return;
+
+        const video = ensureVideoListeners();
+        if (video && Number.isFinite(video.duration) && video.duration > 0) {
+          state.lastVideoDuration = video.duration;
+        }
+        // Already loaded fresh post-ad subtitles via TIMEDTEXT_INTERCEPTED during settle window
+        if (state.statusType === 'ready' && state.sentences.length > 0) {
+          return;
+        }
+        // Ad caches were already purged at ad-end; preserve any fresh post-ad timedtext/POT that arrived during settle window
+        reinitializeSubtitlesForCurrentVideo({
+          forceRefresh: false,
+          preserveCache: true,
+          reason: `ad-ended:${sourceTag || 'unknown'}`
+        });
+      }, AD_END_SETTLE_DELAY_MS);
+    }
+  }
+
+  function ensureAdClassObserver() {
+    const player = document.getElementById('movie_player');
+    if (player === state.observedPlayerEl) return;
+
+    if (state.adClassObserver) {
+      try {
+        state.adClassObserver.disconnect();
+      } catch (_) {}
+      state.adClassObserver = null;
+    }
+    state.observedPlayerEl = player || null;
+
+    if (state.observedPlayerEl && typeof MutationObserver !== 'undefined') {
+      state.adClassObserver = new MutationObserver(() => {
+        const nowAd = isAdShowingInDom();
+        if (nowAd !== state.adPlaying) {
+          handleAdStateTransition(nowAd, 'dom-observer');
+        }
+      });
+      state.adClassObserver.observe(state.observedPlayerEl, {
+        attributes: true,
+        attributeFilter: ['class']
+      });
+      const nowAd = isAdShowingInDom();
+      if (nowAd !== state.adPlaying) {
+        handleAdStateTransition(nowAd, 'dom-init');
+      }
+    }
+  }
+
   function ensureVideoListeners() {
     const video = getVideoElement();
     if (video === state.boundVideoEl) return video;
@@ -712,12 +887,17 @@
     if (state.boundVideoEl) {
       state.boundVideoEl.removeEventListener('seeked', onVideoSeeked);
       state.boundVideoEl.removeEventListener('play', onVideoPlay);
+      state.boundVideoEl.removeEventListener('durationchange', onVideoDurationChange);
+      state.boundVideoEl.removeEventListener('loadedmetadata', onVideoDurationChange);
     }
 
     state.boundVideoEl = video || null;
     if (state.boundVideoEl) {
       state.boundVideoEl.addEventListener('seeked', onVideoSeeked);
       state.boundVideoEl.addEventListener('play', onVideoPlay);
+      state.boundVideoEl.addEventListener('durationchange', onVideoDurationChange);
+      state.boundVideoEl.addEventListener('loadedmetadata', onVideoDurationChange);
+      onVideoDurationChange();
     }
     return state.boundVideoEl;
   }
@@ -1560,15 +1740,15 @@
       }
     }
 
-    // View-specific activation hooks
+    // View-specific activation hooks (sentence-pause state is independent and NEVER reset on view switches)
     if (nextView === 'subtitles') {
       loadVocabList();
       updateControlsUI();
       ensureSubtitlesLoadingIfNeeded();
       if (state.statusType === 'ready' && state.sentences.length > 0) {
         ensureVideoListeners();
-        syncTargetWithCurrentVideoTime();
-        startSyncLoop();
+        syncTargetWithCurrentVideoTime({ preserveAutoPause: true });
+        if (isSyncLoopNeeded()) startSyncLoop();
       } else {
         renderSubtitlesView();
       }
@@ -1587,7 +1767,7 @@
       if (state.statusType === 'ready' && state.sentences.length > 0) {
         state.pendingDetectAfterLoad = false;
         runPhraseDetectForCurrentSentence(false);
-        if (!state.isFullscreen) {
+        if (isSyncLoopNeeded()) {
           ensureVideoListeners();
           startSyncLoop();
         } else {
@@ -1598,23 +1778,27 @@
         renderDetectLoadingState('正在加载当前视频字幕并扫描短语...');
       }
     } else if (nextView === 'vocab') {
-      stopSyncLoop();
+      if (!isSyncLoopNeeded()) stopSyncLoop();
       loadVocabList().then(() => {
         if (state.activeView === 'vocab') {
           renderVocabView();
         }
       });
     } else if (nextView === 'review') {
-      stopSyncLoop();
+      if (!isSyncLoopNeeded()) stopSyncLoop();
       loadVocabList().then(() => {
         if (state.activeView === 'review') {
           initReviewSessionIfNeeded(pauseVideo);
         }
       });
     } else if (nextView === 'hidden') {
-      state.pausedAtSentenceIndex = -1;
-      state.targetSentenceIndex = -1;
-      stopSyncLoop();
+      // Keep pauseMode, pausedAtSentenceIndex, and targetSentenceIndex intact across minimize/restore!
+      if (isSyncLoopNeeded()) {
+        ensureVideoListeners();
+        startSyncLoop();
+      } else {
+        stopSyncLoop();
+      }
       updatePausedSentenceUI();
     }
 
@@ -1726,9 +1910,11 @@
   }
 
   function resetSubtitleState() {
+    clearSubtitleTimers();
     closeCollectCard(false);
     clearPhraseDetectState();
     state.detectPausedVideo = false;
+    state.subtitleRetryCount = 0;
     state.loading = false;
     state.sentences = [];
     state.trackLabel = '';
@@ -1748,9 +1934,23 @@
     updateControlsUI();
   }
 
-  function syncTargetWithCurrentVideoTime() {
+  function syncTargetWithCurrentVideoTime(opts = {}) {
     const video = getVideoElement();
     if (!video || !Number.isFinite(video.currentTime) || state.sentences.length === 0) return;
+
+    if (
+      opts.preserveAutoPause &&
+      state.pauseMode === 'sentence' &&
+      state.pausedAtSentenceIndex >= 0 &&
+      state.sentences[state.pausedAtSentenceIndex] &&
+      video.paused
+    ) {
+      state.targetSentenceIndex = state.pausedAtSentenceIndex;
+      setActiveIndex(state.pausedAtSentenceIndex, false);
+      updatePausedSentenceUI();
+      return;
+    }
+
     state.pausedAtSentenceIndex = -1;
     state.selectedSentenceIndex = -1;
     const idx = findSentenceIndexByVideoTime(state.sentences, video.currentTime);
@@ -1759,20 +1959,106 @@
     updatePausedSentenceUI();
   }
 
-  function requestSubtitlesForCurrentVideo() {
+  function reinitializeSubtitlesForCurrentVideo(opts = {}) {
+    if (!state.isWatchPage || !state.videoId) return;
+    const vid = state.videoId;
+    const preserveCache = Boolean(opts.preserveCache);
+    state.lastForceReinitAt = Date.now();
+    if (!preserveCache) {
+      state.interceptedCache.delete(vid);
+      clearPageBridgeCache(vid);
+    }
+    resetSubtitleState();
+    requestSubtitlesForCurrentVideo({
+      forceRefresh: preserveCache ? false : opts.forceRefresh !== false,
+      isRetry: false,
+      reason: opts.reason || 'reinit'
+    });
+  }
+
+  function scheduleSubtitleAutoRetry(reason, diagnostics) {
+    if (!state.isWatchPage || !state.videoId) return false;
+    if (state.adPlaying || isAdShowingInDom()) {
+      renderAdWaitingState(diagnostics);
+      return true;
+    }
+    if (state.subtitleRetryCount >= SUBTITLE_RETRY_MAX) {
+      return false;
+    }
+
+    const vid = state.videoId;
+    state.subtitleRetryCount += 1;
+    const attemptNo = state.subtitleRetryCount;
+    clearSubtitleTimers();
+
+    state.loading = true;
+    state.sentences = [];
+    state.statusType = 'loading';
+    state.statusTitle = `正在重试加载字幕（第 ${attemptNo}/${SUBTITLE_RETRY_MAX} 次）...`;
+    state.statusDesc = '字幕获取暂未成功，2 秒后将清空旧缓存并重新获取字幕轨道。';
+    state.diagnostics = diagnostics || [];
+    renderSubtitlesView();
+    if (state.activeView === 'detect') {
+      state.pendingDetectAfterLoad = true;
+      renderDetectLoadingState(`正在重试加载字幕（第 ${attemptNo}/${SUBTITLE_RETRY_MAX} 次）...`);
+    }
+
+    state.subtitleRetryTimer = setTimeout(() => {
+      state.subtitleRetryTimer = null;
+      if (!state.isWatchPage || state.videoId !== vid) return;
+      if (state.statusType === 'ready' && state.sentences.length > 0) return;
+      if (state.adPlaying || isAdShowingInDom()) {
+        renderAdWaitingState(state.diagnostics);
+        return;
+      }
+      requestSubtitlesForCurrentVideo({
+        forceRefresh: true,
+        isRetry: true,
+        reason: `auto-retry-${attemptNo}:${reason || 'failed'}`
+      });
+    }, SUBTITLE_RETRY_DELAY_MS);
+
+    return true;
+  }
+
+  function requestSubtitlesForCurrentVideo(opts = {}) {
     if (!state.videoId) return;
+    const forceRefresh = Boolean(opts.forceRefresh);
+    const isRetry = Boolean(opts.isRetry);
+
+    if (state.subtitleRetryTimer) {
+      clearTimeout(state.subtitleRetryTimer);
+      state.subtitleRetryTimer = null;
+    }
+    if (!isRetry) {
+      state.subtitleRetryCount = 0;
+    }
+    if (forceRefresh) {
+      state.interceptedCache.delete(state.videoId);
+    }
+
+    if (state.adPlaying || isAdShowingInDom()) {
+      state.adPlaying = true;
+      renderAdWaitingState(state.diagnostics);
+      return;
+    }
+
     state.requestSeq += 1;
     const requestId = `req_${state.videoId}_${state.requestSeq}`;
     state.activeRequestId = requestId;
     state.loading = true;
     state.statusType = 'loading';
-    state.statusTitle = '正在加载英文字幕...';
-    state.statusDesc = '正在读取当前视频的字幕轨道并合并完整句子。';
+    state.statusTitle = isRetry
+      ? `正在重试加载字幕（第 ${state.subtitleRetryCount}/${SUBTITLE_RETRY_MAX} 次）...`
+      : '正在加载英文字幕...';
+    state.statusDesc = isRetry
+      ? '正在重新获取最新字幕轨道并拉取内容...'
+      : '正在读取当前视频的字幕轨道并合并完整句子。';
     state.diagnostics = [];
     renderSubtitlesView();
     if (state.activeView === 'detect') {
       state.pendingDetectAfterLoad = true;
-      renderDetectLoadingState('正在加载英文字幕...');
+      renderDetectLoadingState(state.statusTitle);
     }
 
     window.postMessage(
@@ -1781,7 +2067,8 @@
         type: 'REQUEST_SUBTITLES',
         payload: {
           requestId,
-          videoId: state.videoId
+          videoId: state.videoId,
+          forceRefresh
         }
       },
       '*'
@@ -1792,6 +2079,9 @@
     try {
       const sentences = Parser.parseSubtitles(payload.body, payload.fmt);
       if (!sentences || sentences.length === 0) {
+        if (scheduleSubtitleAutoRetry('EMPTY_PARSED', payload.diagnostics || [])) {
+          return;
+        }
         state.loading = false;
         state.sentences = [];
         state.statusType = 'empty';
@@ -1806,16 +2096,31 @@
         return;
       }
 
+      clearSubtitleTimers();
+      state.subtitleRetryCount = 0;
+
       const kindText = payload.kind === 'asr' ? '自动字幕' : '人工字幕';
       const langText = (payload.lang || 'en').toUpperCase();
+      const bodyLen = Number.isFinite(payload.bodyLength) ? payload.bodyLength : (payload.body?.length || 0);
+      console.log(
+        `[ListenLoop] 字幕解析成功: fmt=${payload.fmt || 'unknown'}, bodyLength=${bodyLen}, sentences=${sentences.length}, method=${payload.method || 'unknown'}`
+      );
       state.loading = false;
       state.sentences = sentences;
       state.trackLabel = `${langText} · ${kindText}`;
       state.statusType = 'ready';
-      state.diagnostics = payload.diagnostics || [];
+      state.diagnostics = [
+        ...(payload.diagnostics || []),
+        `解析完成: fmt=${payload.fmt || 'unknown'}, bodyLength=${bodyLen}, sentences=${sentences.length}`
+      ];
       state.activeIndex = -1;
       state.targetSentenceIndex = -1;
       state.pausedAtSentenceIndex = -1;
+
+      const video = ensureVideoListeners();
+      if (video && Number.isFinite(video.duration) && video.duration > 0 && !state.adPlaying && !isAdShowingInDom()) {
+        state.lastVideoDuration = video.duration;
+      }
 
       renderSubtitlesView();
       updateControlsUI();
@@ -2064,8 +2369,10 @@
       retryBtn.addEventListener('click', (e) => {
         e.currentTarget.blur();
         if (state.videoId) {
-          state.interceptedCache.delete(state.videoId);
-          requestSubtitlesForCurrentVideo();
+          reinitializeSubtitlesForCurrentVideo({
+            forceRefresh: true,
+            reason: 'manual-retry'
+          });
         }
       });
     }
@@ -3458,8 +3765,21 @@
           video.play().catch(() => {});
         }
       }
+      if (!isSyncLoopNeeded()) {
+        stopSyncLoop();
+      }
+      if (state.activeView === 'hidden' || state.activeView === 'vocab' || state.activeView === 'review') {
+        showToast('逐句暂停：已关闭（连续播放）');
+      }
     } else {
-      syncTargetWithCurrentVideoTime();
+      syncTargetWithCurrentVideoTime({ preserveAutoPause: true });
+      if (isSyncLoopNeeded()) {
+        ensureVideoListeners();
+        startSyncLoop();
+      }
+      if (state.activeView === 'hidden' || state.activeView === 'vocab' || state.activeView === 'review') {
+        showToast('逐句暂停：已开启');
+      }
     }
 
     updateControlsUI();
@@ -3590,6 +3910,18 @@
       return;
     }
 
+    // 4. S: toggle sentence pause globally (decoupled from panel visibility / orb / fullscreen)
+    if (e.code === 'KeyS' && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      blurNonEditableFocus();
+      if (!e.repeat) {
+        togglePauseMode();
+      }
+      return;
+    }
+
     // Note: L / W / E are intentionally NOT bound!
     // If panel/modules are hidden (orb only), let YouTube handle all remaining keys natively.
     if (state.activeView === 'hidden') return;
@@ -3694,9 +4026,6 @@
       case 'ArrowLeft':
         stepSentence(-1);
         break;
-      case 'KeyS':
-        togglePauseMode();
-        break;
       case 'KeyV':
         toggleBlindMode();
         break;
@@ -3717,7 +4046,7 @@
       return;
     }
 
-    if (e.code === 'Tab' || (!e.shiftKey && (e.code === 'KeyB' || e.code === 'KeyH'))) {
+    if (e.code === 'Tab' || (!e.shiftKey && (e.code === 'KeyB' || e.code === 'KeyH' || e.code === 'KeyS'))) {
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
@@ -3828,8 +4157,13 @@
   }
 
   function syncFrame() {
-    if (!isSubtitleSyncActive()) {
+    if (!isSyncLoopNeeded()) {
       state.rafId = null;
+      return;
+    }
+
+    if (state.adPlaying || isAdShowingInDom()) {
+      state.rafId = window.requestAnimationFrame(syncFrame);
       return;
     }
 
@@ -3893,9 +4227,10 @@
 
   // --- Handle SPA navigation & URL changes ---
   // Every video page open, refresh, or switch to a new video restores default display (subtitles + expanded footer).
-  function handleRouteChange() {
+  function handleRouteChange(forcedVideoId) {
     const href = window.location.href;
-    const videoId = getWatchVideoId(href);
+    const urlVideoId = getWatchVideoId(href);
+    const videoId = urlVideoId || (typeof forcedVideoId === 'string' ? forcedVideoId : '');
     const isWatch = Boolean(videoId);
 
     const videoChanged = videoId !== state.videoId;
@@ -3905,19 +4240,31 @@
 
     if (!isWatch) {
       state.videoId = '';
+      state.adPlaying = false;
+      state.lastVideoDuration = NaN;
       resetSubtitleState();
       syncModeAndVisibility();
       return;
     }
 
     mountUI();
+    ensureAdClassObserver();
+    ensureVideoListeners();
 
     if (videoChanged) {
       state.videoId = videoId;
+      state.adPlaying = isAdShowingInDom();
+      state.lastVideoDuration = NaN;
+      state.lastForceReinitAt = 0;
+      state.interceptedCache.delete(videoId);
       state.footerMinimized = false;
       state.lastVisibleView = 'subtitles';
       state.prevViewBeforeB = 'subtitles';
       resetSubtitleState();
+      const video = ensureVideoListeners();
+      if (video && Number.isFinite(video.duration) && video.duration > 0) {
+        state.lastVideoDuration = video.duration;
+      }
       setActiveView('subtitles', { pauseVideo: false });
       return;
     }
@@ -3965,8 +4312,31 @@
       return;
     }
 
+    if (data.type === 'AD_STATE_CHANGED' && data.payload) {
+      handleAdStateTransition(Boolean(data.payload.adPlaying), 'bridge');
+      return;
+    }
+
+    if (data.type === 'PLAYER_VIDEO_CHANGED' && data.payload?.videoId) {
+      const nextVid = data.payload.videoId;
+      if (state.isWatchPage && nextVid && nextVid === getWatchVideoId(window.location.href)) {
+        if (nextVid !== state.videoId) {
+          handleRouteChange(nextVid);
+        } else if (Date.now() - state.lastForceReinitAt >= 1200) {
+          reinitializeSubtitlesForCurrentVideo({
+            forceRefresh: true,
+            reason: 'player-video-changed'
+          });
+        }
+      }
+      return;
+    }
+
     if (data.type === 'TIMEDTEXT_INTERCEPTED' && data.payload?.videoId) {
       const payload = data.payload;
+      if (state.adPlaying || isAdShowingInDom()) {
+        return;
+      }
       state.interceptedCache.set(payload.videoId, payload);
 
       if (
@@ -3989,9 +4359,23 @@
         state.interceptedCache.set(payload.videoId, payload);
         applySubtitlePayload(payload);
       } else {
+        const diagnostics = payload.diagnostics || [];
+        if (payload.reason === 'AD_PLAYING' || state.adPlaying || isAdShowingInDom()) {
+          state.adPlaying = true;
+          renderAdWaitingState(diagnostics);
+          return;
+        }
+
+        if (payload.reason === 'FETCH_FAILED' || payload.reason === 'PLAYER_DATA_UNAVAILABLE') {
+          if (scheduleSubtitleAutoRetry(payload.reason, diagnostics)) {
+            return;
+          }
+        }
+
+        clearSubtitleTimers();
         state.loading = false;
         state.sentences = [];
-        state.diagnostics = payload.diagnostics || [];
+        state.diagnostics = diagnostics;
 
         if (payload.reason === 'NO_SUBTITLES') {
           state.statusType = 'empty';
@@ -4008,7 +4392,7 @@
           state.statusType = 'error';
           state.statusTitle = '未能获取到字幕';
           state.statusDesc = payload.message || '请展开下方排查信息或打开控制台查看报错。';
-          console.warn('[YouTube英语精听] 获取字幕失败:', payload.reason, payload.diagnostics);
+          console.warn('[ListenLoop] 获取字幕失败:', payload.reason, diagnostics);
         }
 
         renderSubtitlesView();
@@ -4020,9 +4404,9 @@
     }
   });
 
-  // Global capture-phase shortcut listeners + drag scroll guard + SPA / fullscreen / resize listeners
-  window.addEventListener('keydown', onGlobalKeyDown, true);
-  window.addEventListener('keyup', onGlobalKeyUp, true);
+  // Global document capture-phase shortcut listeners (decoupled from panel DOM & visibility state)
+  document.addEventListener('keydown', onGlobalKeyDown, true);
+  document.addEventListener('keyup', onGlobalKeyUp, true);
   window.addEventListener(
     'wheel',
     (e) => {
@@ -4039,8 +4423,19 @@
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
   setInterval(() => {
-    if (window.location.href !== state.lastHref) {
+    const urlVid = getWatchVideoId(window.location.href);
+    if (window.location.href !== state.lastHref || urlVid !== state.videoId) {
       handleRouteChange();
+      return;
+    }
+    if (state.isWatchPage) {
+      ensureAdClassObserver();
+      const nowAd = isAdShowingInDom();
+      if (nowAd !== state.adPlaying && nowAd) {
+        handleAdStateTransition(true, 'poll');
+      }
+      ensureVideoListeners();
+      onVideoDurationChange();
     }
   }, 800);
 
