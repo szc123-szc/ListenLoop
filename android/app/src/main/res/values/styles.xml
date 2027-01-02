@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ListenLoop" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#080C15</item>
+        <item name="android:statusBarColor">#080C15</item>
+        <item name="android:navigationBarColor">#0B101C</item>
+        <item name="colorPrimary">#0A84FF</item>
+        <item name="colorPrimaryDark">#080C15</item>
+        <item name="colorAccent">#0A84FF</item>
+    </style>
+</resources>

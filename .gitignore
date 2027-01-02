@@ -41,3 +41,10 @@ vocab*.json
 listenloop-*.json
 ytlh-*.json
 personal/
+
+# Android Gradle build artifacts & auto-synced shared assets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/shared/

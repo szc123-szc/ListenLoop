@@ -291,4 +291,5 @@ ListenLoop/
 - [x] ~~Phase 5：接入开源 FSRS 遗忘曲线算法 + 4 档评分 + JSON 导入合并~~（已完成，`v0.5.0`）
 - [x] ~~Phase 6：双语字幕（原生中文轨 / 自动翻译 + 原生菜单自动捕获 + 悬停防依赖）~~（已完成，`v0.6.0`）
 - [x] ~~Phase 7：接入大模型 API（BYOK 自填 Key）：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句、可选按句 AI 精译 + 一键拉取模型~~（已完成实机验收，`v0.7.0`）
-- [x] ~~Phase 8：移动端纯前端离线 PWA 复习网页（JSON 双向导入/导出同步，复用 FSRS-4.5 与离线词库）~~（已完成编码与 6/6 Edge E2E 自动化验证，待真机/Pages 验收）
+- [x] ~~Phase 8：移动端纯前端离线 PWA 复习网页（JSON 双向导入/导出同步，复用 FSRS-4.5 与离线词库）~~（已完成推送，`v0.8.0`）
+- [x] ~~Phase 9：安卓原生精听 App（`android/` 双 WebView 上下分屏 + 官方 YouTube 分享直达 `ACTION_SEND` + 原生无 CORS AI 代理 + GitHub Actions 自动构建 `.apk`）~~（已编码并配置云端 APK 构建，`v0.9.0`）

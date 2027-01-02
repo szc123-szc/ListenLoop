@@ -67,6 +67,10 @@
 
 > 更新代码后，在 `edge://extensions` 中点击 ListenLoop 卡片上的 **「重新加载」**，再按 **F5** 刷新 YouTube 标签页即可生效。
 
+### 安卓原生精听 App（`.apk`，官方 YouTube 一键分享直达）
+- **使用方式**：在手机官方 YouTube App 刷到任意英文视频 → 点 **「分享」→ 选「ListenLoop」**，即自动打开上下分屏精听界面（上半屏 16:9 纯净播放视频，下半屏双语自然句、逐句暂停、盲听、点词查本地 3.5 万词库、短语检测与 FSRS 复习），切到复习/生词本自动收起视频全屏刷词。
+- **获取安装包（`.apk`）**：仓库已配置 `.github/workflows/android-apk.yml`，每次推送自动在 GitHub Actions 云端编译产出 `ListenLoop-android-v0.9.0-apk`，进入仓库 **Actions → Build Android APK** 下载安装即可。
+
 ### 移动端离线 PWA 使用与部署
 1. **GitHub Pages 一键托管（推荐，HTTPS 原生支持 PWA 安装与离线缓存）**：
    - 进入你的 GitHub 仓库 → **Settings → Pages** → Source 选择 **Deploy from a branch** → Branch 选 **`main`**、目录选 **`/ (root)`** → 保存；

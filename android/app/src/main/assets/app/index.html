@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>ListenLoop Android</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="ll-shell">
+    <main class="ll-main" id="main-content"></main>
+
+    <nav class="ll-tabbar" role="tablist" aria-label="主导航">
+      <button type="button" class="ll-tab is-active" data-tab="listen" role="tab">
+        <span class="ll-tab-icon">🎧</span>
+        <span class="ll-tab-label">精听</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="review" role="tab">
+        <span class="ll-tab-icon">↻</span>
+        <span class="ll-tab-label">复习</span>
+        <span class="ll-tab-badge ll-hidden" id="badge-due">0</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="vocab" role="tab">
+        <span class="ll-tab-icon">▤</span>
+        <span class="ll-tab-label">生词本</span>
+        <span class="ll-tab-badge ll-hidden" id="badge-vocab">0</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="sync" role="tab">
+        <span class="ll-tab-icon">⇄</span>
+        <span class="ll-tab-label">同步</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="settings" role="tab">
+        <span class="ll-tab-icon">⚙</span>
+        <span class="ll-tab-label">设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="ll-modal-backdrop ll-hidden" id="modal-backdrop"></div>
+  <div class="ll-toast ll-hidden" id="toast"></div>
+  <input type="file" id="json-file-input" accept=".json,application/json,*/*" style="display:none" />
+
+  <!-- Shared core engines synced automatically from repo root by Gradle -->
+  <script src="./native-shim.js"></script>
+  <script src="../shared/src/subtitle-parser.js"></script>
+  <script src="../shared/src/dict-service.js"></script>
+  <script src="../shared/src/fsrs.js"></script>
+  <script src="../shared/src/vocab-store.js"></script>
+  <script src="../shared/src/review-engine.js"></script>
+  <script src="../shared/src/ai-service.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
