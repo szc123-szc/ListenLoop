@@ -45,6 +45,9 @@
       ? Math.max(0, Math.floor(Number(input.timestamp)))
       : 0;
 
+    const fsrsMod = root?.YTListeningFSRS || null;
+    const emptyFsrs = fsrsMod ? fsrsMod.createEmptyCard() : null;
+
     return {
       id: createVocabId(),
       term: cleanTerm,
@@ -58,7 +61,9 @@
         count: 0,
         correct: 0,
         lastReviewedAt: null,
-        userSentences: []
+        lastRating: null,
+        userSentences: [],
+        ...(emptyFsrs ? { fsrs: emptyFsrs } : {})
       }
     };
   }
@@ -236,6 +241,231 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function normalizeUserSentences(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of raw) {
+      const text = (typeof entry === 'string' ? entry : entry?.text || '').trim();
+      if (!text) continue;
+      const key = text.replace(/\s+/g, ' ').toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const createdAt =
+        typeof entry === 'object' && entry && Number.isFinite(Number(entry.createdAt))
+          ? Number(entry.createdAt)
+          : Date.now();
+      out.push({ text, createdAt });
+    }
+    return out;
+  }
+
+  function normalizeImportedReview(rawReview, fsrsMod) {
+    const r = rawReview && typeof rawReview === 'object' ? rawReview : {};
+    const count = Number.isFinite(Number(r.count)) ? Math.max(0, Math.floor(Number(r.count))) : 0;
+    const correct = Number.isFinite(Number(r.correct)) ? Math.max(0, Math.floor(Number(r.correct))) : 0;
+    const lastReviewedAt =
+      r.lastReviewedAt !== null && r.lastReviewedAt !== undefined && Number.isFinite(Number(r.lastReviewedAt))
+        ? Number(r.lastReviewedAt)
+        : null;
+    const lastRating =
+      r.lastRating >= 1 && r.lastRating <= 4 ? Math.floor(Number(r.lastRating)) : null;
+    const userSentences = normalizeUserSentences(r.userSentences);
+
+    const review = {
+      count,
+      correct,
+      lastReviewedAt,
+      lastRating,
+      userSentences
+    };
+
+    if (fsrsMod) {
+      review.fsrs = fsrsMod.normalizeCard(r.fsrs);
+    } else if (r.fsrs && typeof r.fsrs === 'object') {
+      review.fsrs = { ...r.fsrs };
+    }
+    return review;
+  }
+
+  /**
+   * Pure helper: parse & merge an imported JSON string/array/object into existing vocab list.
+   * Deduplicates by normalized term, merges userSentences & non-empty fields, and retains
+   * whichever FSRS scheduling state is newer without losing local review history.
+   */
+  function mergeImportedList(existingList, rawInput) {
+    let parsed = rawInput;
+    if (typeof rawInput === 'string') {
+      try {
+        parsed = JSON.parse(rawInput);
+      } catch (err) {
+        return {
+          ok: false,
+          reason: 'INVALID_JSON',
+          message: `JSON 格式解析失败：${err.message}`
+        };
+      }
+    }
+
+    let items = null;
+    if (Array.isArray(parsed)) {
+      items = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed.items)) items = parsed.items;
+      else if (Array.isArray(parsed.vocabList)) items = parsed.vocabList;
+      else if (Array.isArray(parsed.data)) items = parsed.data;
+    }
+
+    if (!items) {
+      return {
+        ok: false,
+        reason: 'INVALID_FORMAT',
+        message: '未识别到有效的生词数组（请导入由 ListenLoop 导出的 JSON 文件）。'
+      };
+    }
+
+    const fsrsMod = root?.YTListeningFSRS || null;
+    const nextList = Array.isArray(existingList) ? existingList.map((it) => ({ ...it })) : [];
+    const byTerm = new Map();
+    const usedIds = new Set();
+
+    for (let i = 0; i < nextList.length; i++) {
+      const it = nextList[i];
+      if (!it || typeof it !== 'object') continue;
+      if (it.id) usedIds.add(it.id);
+      const norm = normalizeTerm(it.term);
+      if (norm && !byTerm.has(norm)) {
+        byTerm.set(norm, i);
+      }
+    }
+
+    let added = 0;
+    let merged = 0;
+    let skipped = 0;
+    const addedItems = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i];
+      if (!raw || typeof raw !== 'object') {
+        skipped++;
+        continue;
+      }
+      const cleanTerm = String(raw.term || '').trim().replace(/\s+/g, ' ');
+      const norm = normalizeTerm(cleanTerm);
+      if (!norm) {
+        skipped++;
+        continue;
+      }
+
+      const cleanMeaning = String(raw.meaning || '').trim();
+      const cleanSentence = sanitizeSentence(raw.sentence);
+      const cleanVideoId = String(raw.videoId || '').trim();
+      const cleanVideoTitle = String(raw.videoTitle || '').trim();
+      const ts = Number.isFinite(Number(raw.timestamp))
+        ? Math.max(0, Math.floor(Number(raw.timestamp)))
+        : 0;
+      const createdAt = Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now();
+      const importedReview = normalizeImportedReview(raw.review, fsrsMod);
+
+      if (!byTerm.has(norm)) {
+        let newId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
+        if (!newId || usedIds.has(newId)) {
+          newId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${i}`;
+        }
+        usedIds.add(newId);
+
+        const newItem = {
+          id: newId,
+          term: cleanTerm,
+          meaning: cleanMeaning,
+          sentence: cleanSentence,
+          videoId: cleanVideoId,
+          videoTitle: cleanVideoTitle,
+          timestamp: ts,
+          createdAt,
+          review: importedReview
+        };
+        addedItems.push(newItem);
+        byTerm.set(norm, -1 - (addedItems.length - 1));
+        added++;
+      } else {
+        const slot = byTerm.get(norm);
+        const target = slot >= 0 ? nextList[slot] : addedItems[-1 - slot];
+        let changed = false;
+
+        if (!target.meaning && cleanMeaning) {
+          target.meaning = cleanMeaning;
+          changed = true;
+        }
+        if (!target.sentence && cleanSentence) {
+          target.sentence = cleanSentence;
+          changed = true;
+        }
+        if (!target.videoId && cleanVideoId) {
+          target.videoId = cleanVideoId;
+          target.videoTitle = cleanVideoTitle || target.videoTitle;
+          target.timestamp = ts;
+          changed = true;
+        }
+
+        const existingRev = normalizeImportedReview(target.review, fsrsMod);
+        const mergedSentences = normalizeUserSentences([
+          ...existingRev.userSentences,
+          ...importedReview.userSentences
+        ]);
+        if (mergedSentences.length > existingRev.userSentences.length) {
+          changed = true;
+        }
+
+        let nextFsrs = existingRev.fsrs;
+        let nextLastReviewedAt = existingRev.lastReviewedAt;
+        let nextLastRating = existingRev.lastRating;
+        const existTs = Number(existingRev.fsrs?.lastReview || existingRev.lastReviewedAt || 0);
+        const impTs = Number(importedReview.fsrs?.lastReview || importedReview.lastReviewedAt || 0);
+
+        if (impTs > existTs && importedReview.fsrs) {
+          nextFsrs = importedReview.fsrs;
+          nextLastReviewedAt = importedReview.lastReviewedAt || impTs;
+          nextLastRating = importedReview.lastRating ?? nextLastRating;
+          changed = true;
+        }
+
+        const nextCount = Math.max(existingRev.count, importedReview.count);
+        const nextCorrect = Math.max(existingRev.correct, importedReview.correct);
+        if (nextCount > existingRev.count || nextCorrect > existingRev.correct) {
+          changed = true;
+        }
+
+        target.review = {
+          count: nextCount,
+          correct: nextCorrect,
+          lastReviewedAt: nextLastReviewedAt,
+          lastRating: nextLastRating,
+          userSentences: mergedSentences,
+          ...(nextFsrs ? { fsrs: nextFsrs } : {})
+        };
+
+        if (changed) {
+          merged++;
+        } else {
+          skipped++;
+        }
+      }
+    }
+
+    const finalList = [...addedItems, ...nextList];
+    return {
+      ok: true,
+      list: finalList,
+      stats: {
+        added,
+        merged,
+        skipped,
+        total: finalList.length
+      }
+    };
+  }
+
   const api = {
     STORAGE_VOCAB_KEY,
     normalizeTerm,
@@ -246,6 +476,7 @@
     addToList,
     updateInList,
     removeFromList,
+    mergeImportedList,
     escapeCsvCell,
     formatDateYmd,
     exportToJson,

@@ -545,7 +545,7 @@
     return 'unknown';
   }
 
-  function parseSubtitles(bodyText, fmt) {
+  function parseRawCues(bodyText, fmt) {
     if (!bodyText || !bodyText.trim()) return [];
     let trimmed = bodyText.trim();
     // Strip optional XSSI prefix if ever present
@@ -553,15 +553,97 @@
       trimmed = trimmed.replace(/^\)\]\}'\s*/, '');
     }
     const detectedFmt = detectSubtitleFormat(trimmed, fmt);
-    let rawCues;
     if (detectedFmt === 'json3') {
-      rawCues = parseJson3ToRawCues(trimmed);
-    } else if (detectedFmt === 'vtt') {
-      rawCues = parseVttToRawCues(trimmed);
-    } else {
-      rawCues = parseXmlToRawCues(trimmed);
+      return parseJson3ToRawCues(trimmed);
     }
+    if (detectedFmt === 'vtt') {
+      return parseVttToRawCues(trimmed);
+    }
+    return parseXmlToRawCues(trimmed);
+  }
+
+  function parseSubtitles(bodyText, fmt) {
+    const rawCues = parseRawCues(bodyText, fmt);
     return mergeCuesIntoSentences(rawCues);
+  }
+
+  const CJK_CHAR_RE = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+  function joinBilingualText(a, b) {
+    const left = String(a || '').trim();
+    const right = String(b || '').trim();
+    if (!left) return right;
+    if (!right) return left;
+    if (left === right || left.endsWith(right)) return left;
+    const lastChar = left[left.length - 1];
+    const firstChar = right[0];
+    if (CJK_CHAR_RE.test(lastChar) || CJK_CHAR_RE.test(firstChar)) {
+      return left + right;
+    }
+    return left + ' ' + right;
+  }
+
+  /**
+   * Align fine-grained translation cues (e.g. Chinese) onto merged English sentences
+   * by maximum time-interval overlap (each cue assigned to at most one sentence to
+   * prevent duplication and time drift).
+   */
+  function alignBilingualSubtitles(enSentences, zhCues) {
+    const sentences = Array.isArray(enSentences) ? enSentences : [];
+    const cues = Array.isArray(zhCues) ? zhCues : [];
+    const buckets = sentences.map(() => []);
+
+    if (sentences.length === 0 || cues.length === 0) {
+      return sentences.map(() => '');
+    }
+
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (!cue || !cue.text) continue;
+      const cStart = Number(cue.start);
+      const cEnd = Number.isFinite(Number(cue.end)) && Number(cue.end) > cStart ? Number(cue.end) : cStart + 1.5;
+      const cMid = (cStart + cEnd) / 2;
+
+      let bestIdx = -1;
+      let bestOverlap = 0;
+
+      for (let j = 0; j < sentences.length; j++) {
+        const s = sentences[j];
+        if (s.start > cEnd + 2.0) break;
+        if (s.end < cStart - 2.0) continue;
+        const ov = Math.min(cEnd, s.end) - Math.max(cStart, s.start);
+        if (ov > bestOverlap) {
+          bestOverlap = ov;
+          bestIdx = j;
+        }
+      }
+
+      // If cue falls in a brief pause gap between sentences, attach to nearest within 1.2s
+      if (bestIdx < 0) {
+        let bestDist = Infinity;
+        for (let j = 0; j < sentences.length; j++) {
+          const s = sentences[j];
+          const dist = cMid < s.start ? s.start - cMid : cMid > s.end ? cMid - s.end : 0;
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = j;
+          }
+        }
+        if (bestDist > 1.2) {
+          bestIdx = -1;
+        }
+      }
+
+      if (bestIdx >= 0) {
+        const bucket = buckets[bestIdx];
+        const prev = bucket.length > 0 ? bucket[bucket.length - 1] : '';
+        if (prev !== cue.text) {
+          bucket.push(cue.text);
+        }
+      }
+    }
+
+    return buckets.map((parts) => parts.reduce((acc, cur) => joinBilingualText(acc, cur), ''));
   }
 
   function formatTimestamp(seconds) {
@@ -582,8 +664,11 @@
     parseJson3ToRawCues,
     parseXmlToRawCues,
     parseVttToRawCues,
+    parseRawCues,
     mergeCuesIntoSentences,
     parseSubtitles,
+    joinBilingualText,
+    alignBilingualSubtitles,
     formatTimestamp
   };
 

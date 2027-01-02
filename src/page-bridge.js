@@ -42,6 +42,7 @@
   let lastObservedPlayerVideoId = '';
   let observedPlayerEl = null;
   let adClassObserver = null;
+  let zhMenuTriggerInProgress = false;
 
   function postToContent(type, payload) {
     window.postMessage(
@@ -121,6 +122,18 @@
     if (!lang) return false;
     const lower = String(lang).toLowerCase();
     return lower === 'en' || lower.startsWith('en-') || lower.startsWith('en_');
+  }
+
+  function isChineseLang(lang) {
+    if (!lang) return false;
+    const lower = String(lang).toLowerCase();
+    return lower === 'zh' || lower.startsWith('zh-') || lower.startsWith('zh_');
+  }
+
+  function isSimplifiedChineseLang(lang) {
+    if (!lang) return false;
+    const lower = String(lang).toLowerCase();
+    return lower === 'zh-hans' || lower === 'zh-cn' || lower === 'zh-sg' || lower.startsWith('zh-hans');
   }
 
   function detectTimedtextFormat(urlFmt, bodyText) {
@@ -246,6 +259,22 @@
         method: `player-response-${entry.source}`
       });
     }
+
+    // Proactively notify content script if a Chinese track (native or auto-translated) is intercepted
+    if (isChineseLang(entry.tlang) || (isChineseLang(entry.lang) && !entry.tlang)) {
+      const zhLang = isChineseLang(entry.tlang) ? entry.tlang : entry.lang;
+      const sourceType = isChineseLang(entry.tlang) ? 'auto-translate' : 'native-zh';
+      postToContent('ZH_TIMEDTEXT_INTERCEPTED', {
+        videoId: entry.videoId,
+        lang: zhLang,
+        kind: entry.kind,
+        fmt: entry.fmt,
+        bodyLength: entry.bodyLength,
+        body: entry.body,
+        sourceType,
+        method: `player-response-${entry.source}`
+      });
+    }
   }
 
   function pickBestCapturedEnglish(videoId) {
@@ -263,6 +292,33 @@
     // 3. Translated to English (only if player specifically served tlang=en)
     const transEn = list.find((e) => isEnglishLang(e.tlang));
     if (transEn) return transEn;
+
+    return null;
+  }
+
+  function pickBestCapturedChinese(videoId) {
+    const list = capturedTimedtext.get(videoId);
+    if (!list || list.length === 0) return null;
+
+    // 1. Simplified Chinese manual
+    const simpManual = list.find((e) => isSimplifiedChineseLang(e.lang) && !e.tlang && e.kind !== 'asr');
+    if (simpManual) return { ...simpManual, resolvedLang: simpManual.lang, sourceType: 'native-zh' };
+
+    // 2. Any Chinese manual (e.g. zh-Hant / zh-TW / zh)
+    const anyManual = list.find((e) => isChineseLang(e.lang) && !e.tlang && e.kind !== 'asr');
+    if (anyManual) return { ...anyManual, resolvedLang: anyManual.lang, sourceType: 'native-zh' };
+
+    // 3. Auto-translated Simplified Chinese (tlang=zh-Hans / zh-CN)
+    const simpTrans = list.find((e) => isSimplifiedChineseLang(e.tlang));
+    if (simpTrans) return { ...simpTrans, resolvedLang: simpTrans.tlang, sourceType: 'auto-translate' };
+
+    // 4. Any auto-translated Chinese
+    const anyTrans = list.find((e) => isChineseLang(e.tlang));
+    if (anyTrans) return { ...anyTrans, resolvedLang: anyTrans.tlang, sourceType: 'auto-translate' };
+
+    // 5. Chinese ASR
+    const zhAsr = list.find((e) => isChineseLang(e.lang) && !e.tlang);
+    if (zhAsr) return { ...zhAsr, resolvedLang: zhAsr.lang, sourceType: 'native-zh' };
 
     return null;
   }
@@ -501,6 +557,25 @@
     if (asrEn) return asrEn;
 
     return null;
+  }
+
+  function selectChineseTrack(tracks) {
+    if (!Array.isArray(tracks) || tracks.length === 0) return null;
+
+    // 1. Simplified Chinese manual
+    const simpManual = tracks.find((t) => isSimplifiedChineseLang(t.languageCode) && t.kind !== 'asr');
+    if (simpManual) return simpManual;
+
+    // 2. Traditional / generic Chinese manual
+    const anyManual = tracks.find((t) => isChineseLang(t.languageCode) && t.kind !== 'asr');
+    if (anyManual) return anyManual;
+
+    // 3. Simplified Chinese ASR
+    const simpAsr = tracks.find((t) => isSimplifiedChineseLang(t.languageCode));
+    if (simpAsr) return simpAsr;
+
+    // 4. Any Chinese ASR
+    return tracks.find((t) => isChineseLang(t.languageCode)) || null;
   }
 
   function waitForInterceptedEnglishBody(videoId, timeoutMs) {
@@ -812,6 +887,404 @@
     });
   }
 
+  function waitForInterceptedChineseBody(videoId, timeoutMs) {
+    return new Promise((resolve) => {
+      const existing = pickBestCapturedChinese(videoId);
+      if (existing) {
+        resolve(existing);
+        return;
+      }
+
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(null);
+      }, timeoutMs);
+
+      function onEntry(entry) {
+        if (done) return;
+        const isZh = isChineseLang(entry.tlang) || (isChineseLang(entry.lang) && !entry.tlang);
+        if (isZh && entry.body && entry.body.trim()) {
+          done = true;
+          clearTimeout(timer);
+          cleanup();
+          resolve({
+            ...entry,
+            resolvedLang: isChineseLang(entry.tlang) ? entry.tlang : entry.lang,
+            sourceType: isChineseLang(entry.tlang) ? 'auto-translate' : 'native-zh'
+          });
+        }
+      }
+
+      function cleanup() {
+        const list = timedtextWaiters.get(videoId) || [];
+        const next = list.filter((fn) => fn !== onEntry);
+        if (next.length > 0) timedtextWaiters.set(videoId, next);
+        else timedtextWaiters.delete(videoId);
+      }
+
+      const list = timedtextWaiters.get(videoId) || [];
+      list.push(onEntry);
+      timedtextWaiters.set(videoId, list);
+    });
+  }
+
+  function getActiveSettingsMenuItems() {
+    const menu = document.querySelector('.ytp-settings-menu');
+    if (!menu) return [];
+    const panels = Array.from(menu.querySelectorAll('.ytp-panel'));
+    // Prefer the visible/topmost panel inside .ytp-settings-menu
+    const visiblePanel = panels.find((p) => {
+      const st = window.getComputedStyle(p);
+      return st.display !== 'none' && st.visibility !== 'hidden';
+    });
+    const scope = visiblePanel || menu;
+    return Array.from(scope.querySelectorAll('.ytp-menuitem'));
+  }
+
+  function getMenuItemLabelText(itemEl) {
+    if (!itemEl) return '';
+    const labelEl = itemEl.querySelector('.ytp-menuitem-label');
+    return String((labelEl ? labelEl.textContent : itemEl.textContent) || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function waitForSettingsMenuItem(matcherFn, timeoutMs = 1500) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const items = getActiveSettingsMenuItems();
+      for (let i = 0; i < items.length; i++) {
+        const label = getMenuItemLabelText(items[i]);
+        if (label && matcherFn(label, items[i])) {
+          return { el: items[i], label };
+        }
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return null;
+  }
+
+  /**
+   * Option A (Zero-cost native UI trigger):
+   * Briefly clicks YouTube's native Settings -> Subtitles/CC -> Chinese (or Auto-translate -> Chinese)
+   * without calling player.setOption, captures the player's own POT-authenticated /api/timedtext body,
+   * and cleanly closes the menu & restores CC state.
+   */
+  async function tryInterceptChineseViaPlayerMenu(videoId, diagnostics) {
+    if (zhMenuTriggerInProgress || isAdPlayingNow()) {
+      return null;
+    }
+    const settingsBtn = document.querySelector('.ytp-settings-button');
+    if (!settingsBtn) {
+      diagnostics.push('未找到播放器设置按钮(.ytp-settings-button)，跳过原生菜单自动触发');
+      return null;
+    }
+
+    zhMenuTriggerInProgress = true;
+    const ccBtn = document.querySelector('.ytp-subtitles-button');
+    const wasCcOn = ccBtn?.getAttribute('aria-pressed') === 'true';
+    const wasMenuOpen = settingsBtn.getAttribute('aria-expanded') === 'true';
+    const STEALTH_STYLE_ID = 'ytlh-stealth-yt-menu';
+    let stealthStyleEl = null;
+
+    try {
+      // Hide menu visually via temporary style (works even if .ytp-settings-menu is lazily mounted on click)
+      if (!wasMenuOpen) {
+        stealthStyleEl = document.getElementById(STEALTH_STYLE_ID) || document.createElement('style');
+        stealthStyleEl.id = STEALTH_STYLE_ID;
+        stealthStyleEl.textContent =
+          '.ytp-settings-menu { opacity: 0 !important; pointer-events: none !important; }';
+        (document.head || document.documentElement).appendChild(stealthStyleEl);
+      }
+
+      // YouTube only displays "Auto-translate / 自动翻译" when CC is turned ON first
+      if (ccBtn && !wasCcOn) {
+        ccBtn.click();
+        await new Promise((r) => setTimeout(r, 240));
+        if (isAdPlayingNow()) return null;
+      }
+
+      // 1. Open Settings menu
+      if (settingsBtn.getAttribute('aria-expanded') !== 'true') {
+        settingsBtn.click();
+      }
+
+      // 2. Locate and click "Subtitles/CC / 字幕" row
+      const subItem = await waitForSettingsMenuItem(
+        (label) => /(字幕|subtitles|captions)/i.test(label) && !/(选项|options)/i.test(label),
+        1400
+      );
+      if (!subItem) {
+        diagnostics.push('原生设置菜单中未找到「字幕 / Subtitles」入口');
+        return null;
+      }
+      diagnostics.push(`原生菜单进入字幕选项: ${subItem.label}`);
+      subItem.el.click();
+      await new Promise((r) => setTimeout(r, 140));
+
+      // 3. In Subtitles submenu, check for Native Chinese track OR Auto-translate
+      const SIMP_ZH_RE = /中文\s*[（(](?:简体|中国)[）)]|简体中文|chinese\s*\(simplified\)/i;
+      const ANY_ZH_RE = /中文|chinese/i;
+      const AUTO_TRANS_RE = /自动翻译|自動翻譯|auto-translate/i;
+
+      const subChoice = await waitForSettingsMenuItem(
+        (label) => (ANY_ZH_RE.test(label) && !AUTO_TRANS_RE.test(label)) || AUTO_TRANS_RE.test(label),
+        1400
+      );
+      if (!subChoice) {
+        diagnostics.push('字幕子菜单中未找到中文轨或「自动翻译」选项');
+        return null;
+      }
+
+      // Re-scan current submenu items to strictly prefer Simplified Native Chinese > Any Native Chinese > Auto-translate
+      const submenuItems = getActiveSettingsMenuItems().map((el) => ({
+        el,
+        label: getMenuItemLabelText(el)
+      }));
+      const nativeSimp = submenuItems.find(
+        (x) => SIMP_ZH_RE.test(x.label) && !AUTO_TRANS_RE.test(x.label)
+      );
+      const nativeAny = submenuItems.find(
+        (x) => ANY_ZH_RE.test(x.label) && !AUTO_TRANS_RE.test(x.label)
+      );
+      const autoTrans = submenuItems.find((x) => AUTO_TRANS_RE.test(x.label));
+
+      const directNativeChoice = nativeSimp || nativeAny;
+      if (directNativeChoice) {
+        diagnostics.push(`原生菜单直接选择自带中文字幕: ${directNativeChoice.label}`);
+        const waitPromise = waitForInterceptedChineseBody(videoId, 6000);
+        directNativeChoice.el.click();
+        return await waitPromise;
+      }
+
+      if (autoTrans) {
+        diagnostics.push(`原生菜单进入自动翻译列表: ${autoTrans.label}`);
+        autoTrans.el.click();
+        await new Promise((r) => setTimeout(r, 150));
+
+        // Wait for the language list to render
+        const langChoice = await waitForSettingsMenuItem(
+          (label) => SIMP_ZH_RE.test(label) || ANY_ZH_RE.test(label),
+          1600
+        );
+        if (!langChoice) {
+          diagnostics.push('自动翻译列表中未找到中文选项');
+          return null;
+        }
+
+        const langItems = getActiveSettingsMenuItems().map((el) => ({
+          el,
+          label: getMenuItemLabelText(el)
+        }));
+        const picked =
+          langItems.find((x) => SIMP_ZH_RE.test(x.label)) ||
+          langItems.find((x) => ANY_ZH_RE.test(x.label)) ||
+          langChoice;
+
+        diagnostics.push(`原生菜单选择自动翻译语言: ${picked.label}`);
+        const waitPromise = waitForInterceptedChineseBody(videoId, 6000);
+        picked.el.click();
+        return await waitPromise;
+      }
+
+      return null;
+    } catch (err) {
+      diagnostics.push(`原生菜单触发中文字幕异常: ${err.message}`);
+      return null;
+    } finally {
+      try {
+        if (!wasMenuOpen && settingsBtn.getAttribute('aria-expanded') === 'true') {
+          settingsBtn.click();
+        }
+      } catch (_) {}
+      try {
+        if (stealthStyleEl) {
+          stealthStyleEl.remove();
+        }
+      } catch (_) {}
+      try {
+        if (!wasCcOn && ccBtn && ccBtn.getAttribute('aria-pressed') === 'true') {
+          ccBtn.click();
+        }
+      } catch (_) {}
+      zhMenuTriggerInProgress = false;
+    }
+  }
+
+  /**
+   * Non-invasive Chinese subtitle fetch (for Phase 6 Bilingual Subtitles):
+   * Never mutates player.setOption (cannot interfere with English captions).
+   * 1. Hit passively intercepted Chinese / auto-translate response cache.
+   * 2. Try read-only fetch of native Chinese captionTrack baseUrl (json3, then raw baseUrl).
+   * 3. Try read-only fetch of YouTube auto-translate (&tlang=zh-Hans&fmt=json3) from English track.
+   * 4. Option A: Trigger YouTube's native Settings -> Subtitles -> Chinese / Auto-translate menu
+   *    to intercept the player's own POT-authenticated response body, then restore menu & CC state.
+   * 5. Otherwise honestly report unavailable so UI guides user cleanly.
+   */
+  async function handleChineseSubtitleRequest(requestId, videoId) {
+    const diagnostics = [];
+
+    if (isAdPlayingNow()) {
+      postToContent('ZH_SUBTITLES_RESULT', {
+        requestId,
+        videoId,
+        ok: false,
+        reason: 'AD_PLAYING',
+        message: '广告播放中，正文开始后可加载中文字幕',
+        diagnostics
+      });
+      return;
+    }
+
+    // 1. Check already-intercepted Chinese response body (0ms)
+    const cachedZh = pickBestCapturedChinese(videoId);
+    if (cachedZh) {
+      diagnostics.push(
+        `命中已拦截中文字幕缓存 [${cachedZh.source}]: lang=${cachedZh.resolvedLang}, fmt=${cachedZh.fmt}, bodyLength=${cachedZh.bodyLength}`
+      );
+      postToContent('ZH_SUBTITLES_RESULT', {
+        requestId,
+        videoId,
+        ok: true,
+        lang: cachedZh.resolvedLang,
+        kind: cachedZh.kind || '',
+        fmt: cachedZh.fmt,
+        bodyLength: cachedZh.bodyLength,
+        body: cachedZh.body,
+        sourceType: cachedZh.sourceType,
+        method: `zh-cache-${cachedZh.source}`,
+        diagnostics
+      });
+      return;
+    }
+
+    // 2. Read live captionTracks
+    const tracks = getCaptionTracksForVideo(videoId, diagnostics, { forceRefresh: false });
+    if (!tracks || tracks.length === 0) {
+      postToContent('ZH_SUBTITLES_RESULT', {
+        requestId,
+        videoId,
+        ok: false,
+        reason: 'NO_ZH_SUBTITLES',
+        hasZhTrack: false,
+        message: '当前视频未提供中文字幕轨道',
+        diagnostics
+      });
+      return;
+    }
+
+    const zhTrack = selectChineseTrack(tracks);
+    const enTrack = selectEnglishTrack(tracks);
+
+    async function tryDirectZhFetch(rawUrl, extraParams, label) {
+      const u = safeParseUrl(rawUrl);
+      if (!u) return null;
+      if (extraParams) {
+        for (const [k, v] of Object.entries(extraParams)) {
+          if (v === null) u.searchParams.delete(k);
+          else u.searchParams.set(k, v);
+        }
+      }
+      try {
+        const res = await origFetch(u.toString(), { credentials: 'include' });
+        const text = await res.text();
+        const fmt = detectTimedtextFormat(u.searchParams.get('fmt'), text);
+        diagnostics.push(`${label}: HTTP ${res.status}, fmt=${fmt}, bodyLength=${text.length}`);
+        if (res.ok && text && text.trim().length > 0) {
+          return { text, fmt, url: u.toString() };
+        }
+      } catch (err) {
+        diagnostics.push(`${label} 失败: ${err.message}`);
+      }
+      return null;
+    }
+
+    // 3. Try native Chinese captionTrack (read-only fetch)
+    if (zhTrack?.baseUrl) {
+      const hit =
+        (await tryDirectZhFetch(zhTrack.baseUrl, { fmt: 'json3' }, `请求自带中文字幕(${zhTrack.languageCode}, json3)`)) ||
+        (await tryDirectZhFetch(zhTrack.baseUrl, null, `请求自带中文字幕(${zhTrack.languageCode}, 默认格式)`));
+      if (hit) {
+        saveCapturedTimedtext(hit.url, hit.text, 'direct-zh', 200);
+        postToContent('ZH_SUBTITLES_RESULT', {
+          requestId,
+          videoId,
+          ok: true,
+          lang: zhTrack.languageCode || 'zh-Hans',
+          kind: zhTrack.kind || '',
+          fmt: hit.fmt,
+          bodyLength: hit.text.length,
+          body: hit.text,
+          sourceType: 'native-zh',
+          method: 'direct-zh-track',
+          diagnostics
+        });
+        return;
+      }
+    }
+
+    // 4. Try YouTube auto-translate (&tlang=zh-Hans) from English track (read-only fetch)
+    if (enTrack?.baseUrl) {
+      const hit = await tryDirectZhFetch(
+        enTrack.baseUrl,
+        { fmt: 'json3', tlang: 'zh-Hans' },
+        '请求 YouTube 自动翻译中文字幕(tlang=zh-Hans)'
+      );
+      if (hit) {
+        saveCapturedTimedtext(hit.url, hit.text, 'direct-zh-tlang', 200);
+        postToContent('ZH_SUBTITLES_RESULT', {
+          requestId,
+          videoId,
+          ok: true,
+          lang: 'zh-Hans',
+          kind: 'auto-translate',
+          fmt: hit.fmt,
+          bodyLength: hit.text.length,
+          body: hit.text,
+          sourceType: 'auto-translate',
+          method: 'direct-zh-autotranslate',
+          diagnostics
+        });
+        return;
+      }
+    }
+
+    // 5. Option A: Trigger native YouTube Settings -> Subtitles -> Chinese / Auto-translate menu
+    const interceptedZh = await tryInterceptChineseViaPlayerMenu(videoId, diagnostics);
+    if (interceptedZh) {
+      postToContent('ZH_SUBTITLES_RESULT', {
+        requestId,
+        videoId,
+        ok: true,
+        lang: interceptedZh.resolvedLang || 'zh-Hans',
+        kind: interceptedZh.kind || '',
+        fmt: interceptedZh.fmt,
+        bodyLength: interceptedZh.bodyLength,
+        body: interceptedZh.body,
+        sourceType: interceptedZh.sourceType,
+        method: `native-menu-${interceptedZh.source || 'intercept'}`,
+        diagnostics
+      });
+      return;
+    }
+
+    // 6. Honest fallback message if native menu couldn't capture Chinese captions
+    postToContent('ZH_SUBTITLES_RESULT', {
+      requestId,
+      videoId,
+      ok: false,
+      reason: zhTrack ? 'ZH_POT_GATED' : 'NO_ZH_SUBTITLES',
+      hasZhTrack: Boolean(zhTrack),
+      message: zhTrack
+        ? '检测到中文字幕轨但未能自动捕获：可在视频 ⚙️ 字幕菜单手动切一次中文，插件会自动捕获'
+        : '未能自动获取中文字幕：可在视频 ⚙️ 字幕菜单选「自动翻译 → 中文」由插件自动捕获',
+      diagnostics
+    });
+  }
+
   // --- Monitor ad-showing class, player.getAdState(), and live player videoId ---
   function checkAdAndPlayerState() {
     const pageVid = getCurrentUrlVideoId();
@@ -880,6 +1353,11 @@
       handleSubtitleRequest(data.payload.requestId, data.payload.videoId, {
         forceRefresh: Boolean(data.payload.forceRefresh)
       });
+      return;
+    }
+
+    if (data.type === 'REQUEST_ZH_SUBTITLES' && data.payload?.videoId) {
+      handleChineseSubtitleRequest(data.payload.requestId, data.payload.videoId);
       return;
     }
 

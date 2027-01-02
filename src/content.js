@@ -29,8 +29,10 @@
   const HOST_ID = 'yt-listening-helper-host';
   const NATIVE_CC_STYLE_ID = 'ytlh-hide-native-cc-style';
   const STORAGE_LAYOUT_KEY = 'ytlh_panel_layout';
+  const STORAGE_BILINGUAL_KEY = 'ytlh_bilingual_mode';
 
   const VIEW_CYCLE = ['subtitles', 'detect', 'vocab', 'review', 'hidden'];
+  const BILINGUAL_CYCLE = ['off', 'peek', 'show'];
   const FS_MODULES = ['subtitles', 'detect', 'vocab', 'review'];
 
   const DEFAULT_WIDTHS = {
@@ -58,11 +60,13 @@
     'KeyR',
     'ArrowRight',
     'ArrowLeft',
-    'KeyV'
+    'KeyV',
+    'KeyZ'
   ]);
 
   const Parser = window.YTListeningParser;
   const Dict = window.YTListeningDict;
+  const FSRS = window.YTListeningFSRS || null;
   const VocabStore = window.YTListeningVocabStore;
   const Review = window.YTListeningReview;
   const LiquidGlass = window.YTListeningLiquidGlass || null;
@@ -134,6 +138,14 @@
     // Stage 2: Playback & Blind Listening state machine
     pauseMode: 'sentence', // 'sentence' (default) | 'continuous'
     subtitlesHidden: false,
+    bilingualMode: 'off', // 'off' | 'peek' (hover/click reveal) | 'show' (always visible)
+    zhTranslations: [],
+    zhStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'empty' | 'gated'
+    zhStatusMessage: '',
+    zhSourceLabel: '',
+    zhRequestSeq: 0,
+    activeZhRequestId: '',
+    zhInterceptedCache: new Map(),
     targetSentenceIndex: -1,
     pausedAtSentenceIndex: -1,
     internalSeekGuardUntil: 0,
@@ -207,6 +219,7 @@
   let btnNextEl = null;
   let btnModeEl = null;
   let btnBlindEl = null;
+  let btnBilingualEl = null;
   let bannerEl = null;
   let subBodyEl = null;
   let listEl = null;
@@ -436,6 +449,30 @@
   }
 
   // --- Persisted layout positions (drag & width ONLY; visibility is NEVER persisted) ---
+  function loadBilingualMode() {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+      chrome.storage.local.get([STORAGE_BILINGUAL_KEY], (res) => {
+        if (chrome.runtime?.lastError) return;
+        const saved = res?.[STORAGE_BILINGUAL_KEY];
+        if (BILINGUAL_CYCLE.includes(saved)) {
+          state.bilingualMode = saved;
+          updateControlsUI();
+          if (state.bilingualMode !== 'off' && state.statusType === 'ready' && state.zhStatus === 'idle') {
+            requestChineseSubtitlesForCurrentVideo();
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
+  function saveBilingualMode() {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+      chrome.storage.local.set({ [STORAGE_BILINGUAL_KEY]: state.bilingualMode });
+    } catch (_) {}
+  }
+
   function loadPanelLayout() {
     if (state.layoutLoaded) return;
     state.layoutLoaded = true;
@@ -622,11 +659,18 @@
     if (state.dailyReview.date !== today) {
       state.dailyReview = Review.createEmptyDaily(today);
     }
-    const { completedTodayCount, totalCount } = Review.buildReviewQueue(
+    const { completedTodayCount, totalCount, dueCount, newCount } = Review.buildReviewQueue(
       state.vocabList,
       state.dailyReview
     );
-    dailyProgressPillEl.textContent = `今日进度 ${completedTodayCount}/${totalCount}`;
+    const pendingNow = dueCount + newCount;
+    if (totalCount === 0) {
+      dailyProgressPillEl.textContent = '今日 0/0';
+    } else if (pendingNow > 0) {
+      dailyProgressPillEl.textContent = `待学 ${pendingNow} · 今日 ${completedTodayCount}/${totalCount}`;
+    } else {
+      dailyProgressPillEl.textContent = `今日完成 ${completedTodayCount}/${totalCount}`;
+    }
   }
 
   function getSavedNormalizedTermsSet() {
@@ -1146,6 +1190,7 @@
       <div class="ytlh-ctrl-group">
         <button type="button" class="ytlh-ctrl-btn is-on" data-role="mode" title="切换逐句暂停 / 连续播放 (S)">逐句暂停</button>
         <button type="button" class="ytlh-ctrl-btn" data-role="blind" title="显示 / 隐藏字幕盲听 (V)">盲听</button>
+        <button type="button" class="ytlh-ctrl-btn" data-role="bilingual" title="切换双语字幕：仅英文 / 悬停中文 / 常显双语 (Z)">双语</button>
       </div>
     `;
     btnPrevEl = controlsEl.querySelector('[data-role="prev"]');
@@ -1153,12 +1198,14 @@
     btnNextEl = controlsEl.querySelector('[data-role="next"]');
     btnModeEl = controlsEl.querySelector('[data-role="mode"]');
     btnBlindEl = controlsEl.querySelector('[data-role="blind"]');
+    btnBilingualEl = controlsEl.querySelector('[data-role="bilingual"]');
 
     btnPrevEl.addEventListener('click', (e) => { e.currentTarget.blur(); stepSentence(-1); });
     btnReplayEl.addEventListener('click', (e) => { e.currentTarget.blur(); replayCurrentSentence(); });
     btnNextEl.addEventListener('click', (e) => { e.currentTarget.blur(); stepSentence(1); });
     btnModeEl.addEventListener('click', (e) => { e.currentTarget.blur(); togglePauseMode(); });
     btnBlindEl.addEventListener('click', (e) => { e.currentTarget.blur(); toggleBlindMode(); });
+    btnBilingualEl.addEventListener('click', (e) => { e.currentTarget.blur(); cycleBilingualMode(); });
 
     bannerEl = document.createElement('div');
     bannerEl.className = 'ytlh-banner ytlh-hidden';
@@ -1228,13 +1275,16 @@
       </div>
       <div class="ytlh-vocab-toolbar-row">
         <button type="button" class="ytlh-primary-btn" data-role="start-review">开始复习</button>
+        <button type="button" class="ytlh-ctrl-btn" data-role="import-json" title="从 JSON 文件导入并合并生词（保留已有进度）">导入 JSON</button>
         <button type="button" class="ytlh-ctrl-btn" data-role="export-json">导出 JSON</button>
         <button type="button" class="ytlh-ctrl-btn" data-role="export-csv">导出 CSV</button>
-        <span class="ytlh-progress-pill" data-role="daily-progress-pill">今日进度 0/0</span>
+        <span class="ytlh-progress-pill" data-role="daily-progress-pill">今日 0/0</span>
+        <input type="file" accept=".json,application/json" data-role="import-json-file" style="display:none;" />
       </div>
     `;
     vocabSearchInputEl = vocabToolbarEl.querySelector('[data-role="vocab-search"]');
     dailyProgressPillEl = vocabToolbarEl.querySelector('[data-role="daily-progress-pill"]');
+    const importJsonFileEl = vocabToolbarEl.querySelector('[data-role="import-json-file"]');
 
     vocabSearchInputEl.addEventListener('input', (e) => {
       state.vocabSearch = e.target.value || '';
@@ -1243,6 +1293,36 @@
     vocabToolbarEl.querySelector('[data-role="start-review"]').addEventListener('click', (e) => {
       e.currentTarget.blur();
       setActiveView('review', { pauseVideo: true });
+    });
+    vocabToolbarEl.querySelector('[data-role="import-json"]').addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      importJsonFileEl.value = '';
+      importJsonFileEl.click();
+    });
+    importJsonFileEl.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = VocabStore.mergeImportedList(state.vocabList, text);
+        if (!res.ok) {
+          showToast(res.message || '导入失败：文件格式无效', true);
+          return;
+        }
+        state.vocabList = res.list;
+        state.reviewSession = null;
+        await VocabStore.saveAll(state.vocabList);
+        updateVocabBadges();
+        updateDailyProgressUI();
+        refreshSavedWordMarks();
+        renderVocabView();
+        const { added, merged, skipped } = res.stats;
+        showToast(`导入完成：新增 ${added} 条，合并 ${merged} 条，跳过 ${skipped} 条`, false);
+      } catch (err) {
+        showToast(`读取文件失败：${err.message || '未知错误'}`, true);
+      } finally {
+        importJsonFileEl.value = '';
+      }
     });
     vocabToolbarEl.querySelector('[data-role="export-json"]').addEventListener('click', (e) => {
       e.currentTarget.blur();
@@ -1295,6 +1375,7 @@
           <span><kbd class="ytlh-kbd">←</kbd><kbd class="ytlh-kbd">→</kbd>切句</span>
           <span><kbd class="ytlh-kbd">S</kbd>逐句</span>
           <span><kbd class="ytlh-kbd">V</kbd>盲听</span>
+          <span><kbd class="ytlh-kbd">Z</kbd>双语</span>
         </div>
         <button type="button" class="ytlh-footer-min-btn" data-role="minimize-footer" title="最小化快捷键说明栏">−</button>
       </div>
@@ -1561,6 +1642,7 @@
 
     syncHostMountTarget();
     loadPanelLayout();
+    loadBilingualMode();
     loadVocabList();
     updateControlsUI();
   }
@@ -1861,14 +1943,39 @@
     btnBlindEl.textContent = state.subtitlesHidden ? '显示字幕' : '盲听';
     btnBlindEl.classList.toggle('is-blind-on', state.subtitlesHidden);
 
+    if (btnBilingualEl) {
+      let biLabel = '双语';
+      if (state.zhStatus === 'loading' && state.bilingualMode !== 'off') {
+        biLabel = '中文...';
+      } else if (state.bilingualMode === 'peek') {
+        biLabel = '悬停中文';
+      } else if (state.bilingualMode === 'show') {
+        biLabel = '常显双语';
+      }
+      btnBilingualEl.textContent = biLabel;
+      btnBilingualEl.classList.toggle('is-bilingual-on', state.bilingualMode !== 'off');
+      btnBilingualEl.title =
+        state.zhStatus === 'ready' && state.zhSourceLabel
+          ? `双语字幕（${state.zhSourceLabel}）· 按 Z 切换仅英文/悬停中文/常显双语`
+          : state.zhStatusMessage || '切换双语字幕：仅英文 / 悬停中文 / 常显双语 (Z)';
+    }
+
     if (listEl) {
       listEl.classList.toggle('is-blind', state.subtitlesHidden);
+      listEl.classList.toggle('is-bilingual-peek', state.bilingualMode === 'peek');
+      listEl.classList.toggle('is-bilingual-show', state.bilingualMode === 'show');
     }
 
     if (footerLeftEl) {
       const modeText = isSentenceMode ? '逐句暂停' : '连续播放';
       const blindText = state.subtitlesHidden ? ' · 盲听中' : '';
-      footerLeftEl.textContent = `${modeText}${blindText}`;
+      const biText =
+        state.bilingualMode === 'peek'
+          ? ' · 悬停中文'
+          : state.bilingualMode === 'show'
+          ? ' · 双语'
+          : '';
+      footerLeftEl.textContent = `${modeText}${blindText}${biText}`;
     }
 
     updateBannerUI();
@@ -1927,6 +2034,11 @@
     state.targetSentenceIndex = -1;
     state.pausedAtSentenceIndex = -1;
     state.activeRequestId = '';
+    state.zhTranslations = [];
+    state.zhStatus = 'idle';
+    state.zhStatusMessage = '';
+    state.zhSourceLabel = '';
+    state.activeZhRequestId = '';
     itemElements = [];
     listEl = null;
     stopSyncLoop();
@@ -2135,6 +2247,13 @@
         state.pendingDetectAfterLoad = false;
         runPhraseDetectForCurrentSentence(false);
       }
+
+      // Align cached Chinese subtitles if already captured, or lazy-fetch if bilingual mode is enabled
+      if (state.zhInterceptedCache.has(state.videoId)) {
+        applyChineseSubtitlePayload(state.zhInterceptedCache.get(state.videoId), { silent: true });
+      } else if (state.bilingualMode !== 'off') {
+        requestChineseSubtitlesForCurrentVideo();
+      }
     } catch (err) {
       console.warn('[YouTube英语精听] 字幕解析失败:', err);
       state.loading = false;
@@ -2202,6 +2321,134 @@
     if (fsSubMetaEl) fsSubMetaEl.textContent = metaText;
   }
 
+  function createZhSubtitleElement(zhText) {
+    const zhEl = document.createElement('div');
+    zhEl.className = 'ytlh-item-zh';
+    zhEl.textContent = zhText;
+    zhEl.title = '悬停或点击切换单句中文显示';
+    zhEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.subtitlesHidden) return;
+      if (state.bilingualMode === 'peek') {
+        zhEl.classList.toggle('is-zh-revealed');
+      }
+    });
+    return zhEl;
+  }
+
+  function applyTranslationsToRenderedRows() {
+    if (!itemElements || itemElements.length === 0) return;
+    for (let i = 0; i < itemElements.length; i++) {
+      const row = itemElements[i];
+      if (!row) continue;
+      const zhText = state.zhTranslations[i] || '';
+      let zhEl = row.querySelector('.ytlh-item-zh');
+      if (zhText) {
+        if (!zhEl) {
+          zhEl = createZhSubtitleElement(zhText);
+          row.appendChild(zhEl);
+        } else if (zhEl.textContent !== zhText) {
+          zhEl.textContent = zhText;
+        }
+      } else if (zhEl) {
+        zhEl.remove();
+      }
+    }
+    updateControlsUI();
+  }
+
+  function requestChineseSubtitlesForCurrentVideo() {
+    if (!state.isWatchPage || !state.videoId || state.statusType !== 'ready' || state.sentences.length === 0) {
+      return;
+    }
+    if (state.zhInterceptedCache.has(state.videoId)) {
+      applyChineseSubtitlePayload(state.zhInterceptedCache.get(state.videoId), { silent: true });
+      return;
+    }
+    if (state.zhStatus === 'loading') return;
+
+    state.zhRequestSeq += 1;
+    const requestId = `zh_${state.videoId}_${state.zhRequestSeq}`;
+    state.activeZhRequestId = requestId;
+    state.zhStatus = 'loading';
+    state.zhStatusMessage = '正在获取中文字幕轨...';
+    updateControlsUI();
+
+    window.postMessage(
+      {
+        source: MSG_SOURCE_CONTENT,
+        type: 'REQUEST_ZH_SUBTITLES',
+        payload: {
+          requestId,
+          videoId: state.videoId
+        }
+      },
+      '*'
+    );
+  }
+
+  function applyChineseSubtitlePayload(payload, opts = {}) {
+    if (!payload || !payload.body || state.sentences.length === 0) return false;
+    try {
+      const zhCues = Parser.parseRawCues(payload.body, payload.fmt);
+      const aligned = Parser.alignBilingualSubtitles(state.sentences, zhCues);
+      const nonEmptyCount = aligned.filter(Boolean).length;
+      if (nonEmptyCount === 0) {
+        state.zhStatus = 'empty';
+        state.zhStatusMessage = '中文字幕解析为空';
+        updateControlsUI();
+        return false;
+      }
+
+      state.zhTranslations = aligned;
+      state.zhStatus = 'ready';
+      state.zhSourceLabel =
+        payload.sourceType === 'auto-translate'
+          ? '自动翻译'
+          : String(payload.lang || 'ZH').toUpperCase();
+      state.zhStatusMessage = `已对齐 ${nonEmptyCount}/${state.sentences.length} 句（${state.zhSourceLabel}）`;
+      applyTranslationsToRenderedRows();
+
+      if (!opts.silent) {
+        if (state.bilingualMode === 'off') {
+          showToast(`已捕获中文字幕（${state.zhSourceLabel}），按 Z 开启双语`, false);
+        } else {
+          showToast(`双语字幕已就绪（${state.zhSourceLabel}）`, false);
+        }
+      }
+      return true;
+    } catch (err) {
+      console.warn('[ListenLoop] 中文字幕解析失败:', err);
+      state.zhStatus = 'empty';
+      state.zhStatusMessage = '中文字幕解析失败';
+      updateControlsUI();
+      return false;
+    }
+  }
+
+  function cycleBilingualMode() {
+    const idx = BILINGUAL_CYCLE.indexOf(state.bilingualMode);
+    const next = BILINGUAL_CYCLE[(idx + 1) % BILINGUAL_CYCLE.length];
+    state.bilingualMode = next;
+    saveBilingualMode();
+    updateControlsUI();
+
+    if (next === 'off') {
+      showToast('双语字幕：已关闭（仅英文）', false);
+      return;
+    }
+
+    const modeTip = next === 'peek' ? '悬停/点击显示中文（防依赖）' : '常显英中双语';
+    if (state.zhStatus === 'ready' && state.zhTranslations.some(Boolean)) {
+      showToast(`双语字幕：${modeTip}`, false);
+    } else if (state.statusType === 'ready') {
+      showToast(`双语字幕：${modeTip} · 正在加载中文...`, false);
+      requestChineseSubtitlesForCurrentVideo();
+    } else {
+      showToast(`双语字幕：${modeTip}`, false);
+    }
+  }
+
   function renderSubtitlesView() {
     if (!subBodyEl) return;
 
@@ -2218,6 +2465,11 @@
       listEl.className = 'ytlh-list';
       if (state.subtitlesHidden) {
         listEl.classList.add('is-blind');
+      }
+      if (state.bilingualMode === 'peek') {
+        listEl.classList.add('is-bilingual-peek');
+      } else if (state.bilingualMode === 'show') {
+        listEl.classList.add('is-bilingual-show');
       }
       itemElements = [];
 
@@ -2310,6 +2562,9 @@
 
         row.appendChild(metaBar);
         row.appendChild(textEl);
+        if (state.zhTranslations[i]) {
+          row.appendChild(createZhSubtitleElement(state.zhTranslations[i]));
+        }
         itemElements.push(row);
         frag.appendChild(row);
       }
@@ -2785,6 +3040,10 @@
         const tsText = Parser.formatTimestamp(item.timestamp || 0);
         const sourceTitle = item.videoTitle || item.videoId || '原视频';
         const reviewCount = Number(item.review?.count || 0);
+        const dueStatus = FSRS ? FSRS.getDueStatus(item.review?.fsrs) : null;
+        const dueBadgeHtml = dueStatus
+          ? `<span class="ytlh-vocab-due-badge is-${dueStatus.code}" title="FSRS 复习排期">${escapeHtml(dueStatus.text)}</span>`
+          : '';
         const reviewBadgeHtml =
           reviewCount > 0
             ? `<span class="ytlh-vocab-review-badge">已复习 ${reviewCount} 次</span>`
@@ -2812,6 +3071,7 @@
           <div class="ytlh-vocab-head">
             <div class="ytlh-vocab-term">${escapeHtml(item.term)}</div>
             <div class="ytlh-vocab-actions">
+              ${dueBadgeHtml}
               ${reviewBadgeHtml}
               <button type="button" class="ytlh-mini-btn" data-role="edit">编辑</button>
               <button type="button" class="ytlh-danger-btn" data-role="delete">删除</button>
@@ -2918,7 +3178,10 @@
       state.dailyReview = Review.createEmptyDaily(today);
     }
 
-    const { queue, allCompletedToday } = Review.buildReviewQueue(state.vocabList, state.dailyReview);
+    const { queue, allCompletedToday, dueCount, newCount } = Review.buildReviewQueue(
+      state.vocabList,
+      state.dailyReview
+    );
     const chosenList = forceAll ? state.vocabList.slice() : queue;
 
     state.reviewSession = {
@@ -2927,11 +3190,14 @@
       step: 1,
       loadingStep: true,
       replayingCompletedDay: allCompletedToday || Boolean(forceAll),
+      initialDueCount: dueCount,
+      initialNewCount: newCount,
       choiceData: null,
       clozeData: null,
       sentenceDraft: '',
       sessionDone: 0,
-      sessionCorrect: 0
+      sessionCorrect: 0,
+      ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 0 }
     };
 
     await prepareCurrentReviewItem();
@@ -3000,17 +3266,21 @@
     renderReviewView();
   }
 
-  async function finishCurrentReviewItem(userSentence) {
+  async function finishCurrentReviewItem(userSentence, ratingValue) {
     const sess = state.reviewSession;
     const item = getCurrentReviewItem();
     if (!sess || !item) return;
 
     const choiceOk = sess.choiceData ? sess.choiceData.isCorrect !== false : true;
     const clozeOk = sess.clozeData ? Boolean(sess.clozeData.isCorrect) : true;
+    const recommended = FSRS ? FSRS.suggestRating(choiceOk, clozeOk) : choiceOk && clozeOk ? 3 : 1;
+    const chosenRating =
+      ratingValue >= 1 && ratingValue <= 4 ? Math.floor(Number(ratingValue)) : recommended;
 
     const updated = Review.recordItemReview(state.vocabList, state.dailyReview, item.id, {
       choiceCorrect: choiceOk,
       clozeCorrect: clozeOk,
+      rating: chosenRating,
       userSentence
     });
 
@@ -3023,8 +3293,19 @@
     ]);
 
     sess.sessionDone += 1;
-    if (choiceOk && clozeOk) sess.sessionCorrect += 1;
+    if (chosenRating >= 2) sess.sessionCorrect += 1;
+    if (sess.ratingCounts) {
+      sess.ratingCounts[chosenRating] = (sess.ratingCounts[chosenRating] || 0) + 1;
+    }
     updateDailyProgressUI();
+
+    if (updated.nextIntervalText) {
+      const meta = FSRS?.RATING_META?.find((m) => m.value === chosenRating);
+      showToast(
+        `「${item.term}」评为${meta ? meta.label : ''} · ${updated.nextIntervalText}后再复习`,
+        false
+      );
+    }
 
     sess.queuePos += 1;
     if (sess.queuePos >= sess.queueIds.length) {
@@ -3051,18 +3332,20 @@
     const sess = state.reviewSession;
     if (!reviewBodyEl || !sess) return;
 
-    const { completedTodayCount, totalCount } = Review.buildReviewQueue(
+    const { completedTodayCount, totalCount, dueCount, newCount, nextDueAt } = Review.buildReviewQueue(
       state.vocabList,
       state.dailyReview
     );
     const curNum = Math.min(sess.queuePos + 1, sess.queueIds.length);
+    const queueSummary =
+      dueCount + newCount > 0 ? ` · 待学 ${dueCount + newCount}` : '';
 
     const stepPillsHtml =
       sess.step <= 3
         ? `<div class="ytlh-review-step-dots">
              <span class="ytlh-review-step-pill ${sess.step === 1 ? 'is-current' : 'is-done'}">1. 选择题</span>
              <span class="ytlh-review-step-pill ${sess.step === 2 ? 'is-current' : sess.step > 2 ? 'is-done' : ''}">2. 挖空</span>
-             <span class="ytlh-review-step-pill ${sess.step === 3 ? 'is-current' : ''}">3. 造句</span>
+             <span class="ytlh-review-step-pill ${sess.step === 3 ? 'is-current' : ''}">3. 造句与评分</span>
            </div>`
         : `<div class="ytlh-review-step-dots">本轮复习已完成</div>`;
 
@@ -3070,7 +3353,7 @@
       <div class="ytlh-review-topbar">
         <div class="ytlh-review-progress-group">
           <div class="ytlh-review-progress-text">
-            今日进度 ${completedTodayCount}/${totalCount} · 本轮 ${curNum}/${sess.queueIds.length}
+            今日 ${completedTodayCount}/${totalCount}${queueSummary} · 本轮 ${curNum}/${sess.queueIds.length}
           </div>
           ${stepPillsHtml}
         </div>
@@ -3079,16 +3362,26 @@
     `;
 
     if (sess.step === 4) {
+      const nextDueText =
+        nextDueAt && FSRS
+          ? nextDueAt <= Date.now()
+            ? '现在有词条到期'
+            : `${FSRS.formatInterval(nextDueAt - Date.now())}后`
+          : '暂无排期';
+      const rc = sess.ratingCounts || {};
+      const ratingStatsText = `忘记 ${rc[1] || 0} · 困难 ${rc[2] || 0} · 良好 ${rc[3] || 0} · 简单 ${rc[4] || 0}`;
+
       reviewBodyEl.innerHTML = `
         <div class="ytlh-review-wrap">
           ${topbarHtml}
           <div class="ytlh-review-card">
             <div class="ytlh-review-term">本轮复习完成</div>
             <div class="ytlh-review-feedback is-ok">
-              本次共完成 ${sess.sessionDone} 个词条（全对 ${sess.sessionCorrect} 个）；今日累计进度：${completedTodayCount}/${totalCount}。所有复习记录与造句已保存到本地。
+              本次共完成 ${sess.sessionDone} 个词条（记住 ${sess.sessionCorrect} 个），FSRS 评分：${ratingStatsText}。<br />
+              当前待复习 ${dueCount} 条 · 新词 ${newCount} 条 · 下次复习：${escapeHtml(nextDueText)}。
             </div>
             <div class="ytlh-review-actions">
-              <button type="button" class="ytlh-secondary-btn" data-role="review-again">再复习一轮</button>
+              <button type="button" class="ytlh-secondary-btn" data-role="review-again">提前再复习一轮</button>
               <button type="button" class="ytlh-primary-btn" data-role="review-back">返回生词本</button>
             </div>
           </div>
@@ -3300,11 +3593,33 @@
     }
 
     if (sess.step === 3) {
-      const isLast = sess.queuePos >= sess.queueIds.length - 1;
       const pastCount = Array.isArray(item.review?.userSentences)
         ? item.review.userSentences.length
         : 0;
-      const saveLabel = isLast ? '保存并完成本轮' : '保存并下一词 →';
+      const choiceOk = sess.choiceData ? sess.choiceData.isCorrect !== false : true;
+      const clozeOk = sess.clozeData ? Boolean(sess.clozeData.isCorrect) : true;
+      const recommendedRating = FSRS ? FSRS.suggestRating(choiceOk, clozeOk) : 3;
+      const previews = FSRS ? FSRS.previewSchedule(item.review?.fsrs) : null;
+      const ratingList = FSRS ? FSRS.RATING_META : [
+        { value: 1, key: '1', label: '忘记', cls: 'is-again' },
+        { value: 2, key: '2', label: '困难', cls: 'is-hard' },
+        { value: 3, key: '3', label: '良好', cls: 'is-good' },
+        { value: 4, key: '4', label: '简单', cls: 'is-easy' }
+      ];
+
+      const ratingButtonsHtml = ratingList
+        .map((m) => {
+          const isRec = m.value === recommendedRating;
+          const intervalText = previews?.[m.value]?.intervalText || '';
+          return `
+            <button type="button" class="ytlh-fsrs-btn ${m.cls}${isRec ? ' is-recommended' : ''}" data-fsrs-rating="${m.value}" title="按 ${m.key} 快速评分并进入下一词${isRec ? '（推荐）' : ''}">
+              <span class="ytlh-fsrs-key">${m.key}</span>
+              <span class="ytlh-fsrs-label">${escapeHtml(m.label)}</span>
+              <span class="ytlh-fsrs-interval">${escapeHtml(intervalText)}</span>
+            </button>
+          `;
+        })
+        .join('');
 
       reviewBodyEl.innerHTML = `
         <div class="ytlh-review-wrap">
@@ -3315,13 +3630,13 @@
             <div class="ytlh-vocab-sentence">原句参考：${escapeHtml(item.sentence || '（无）')}</div>
             <div class="ytlh-field">
               <label class="ytlh-field-label">
-                用「${escapeHtml(item.term)}」自己造一个英文句子（纯本地记录，不判对错${pastCount > 0 ? `，已有 ${pastCount} 条历史造句` : ''}）
+                可选：用「${escapeHtml(item.term)}」自己造一个英文句子（纯本地记录${pastCount > 0 ? `，已有 ${pastCount} 条历史造句` : ''}）
               </label>
-              <textarea class="ytlh-textarea" data-role="sentence-input" placeholder="写一句你自己的英文例句... (Ctrl+Enter 快速保存)">${escapeHtml(sess.sentenceDraft)}</textarea>
+              <textarea class="ytlh-textarea" data-role="sentence-input" placeholder="可留空直接点下方评分... (Ctrl+Enter 用推荐评分保存)">${escapeHtml(sess.sentenceDraft)}</textarea>
             </div>
-            <div class="ytlh-review-actions">
-              <button type="button" class="ytlh-secondary-btn" data-role="skip-sentence">跳过造句，完成本词</button>
-              <button type="button" class="ytlh-primary-btn" data-role="save-sentence">${saveLabel}</button>
+            <div class="ytlh-fsrs-section">
+              <div class="ytlh-fsrs-title">FSRS 记忆评分（点击保存造句并自动排期下次复习）</div>
+              <div class="ytlh-fsrs-grid">${ratingButtonsHtml}</div>
             </div>
           </div>
         </div>
@@ -3336,7 +3651,7 @@
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           e.stopPropagation();
-          finishCurrentReviewItem(sentTextarea.value.trim());
+          finishCurrentReviewItem(sentTextarea.value.trim(), recommendedRating);
         } else if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
@@ -3344,19 +3659,13 @@
         }
       });
 
-      reviewBodyEl.querySelector('[data-role="save-sentence"]').addEventListener('click', () => {
-        const text = sentTextarea.value.trim();
-        if (!text) {
-          showToast('请先写一句英文，或点击左侧「跳过造句」', true);
-          sentTextarea.focus();
-          return;
-        }
-        finishCurrentReviewItem(text);
-      });
-
-      reviewBodyEl.querySelector('[data-role="skip-sentence"]').addEventListener('click', () => {
-        finishCurrentReviewItem('');
-      });
+      const fsrsBtns = reviewBodyEl.querySelectorAll('[data-fsrs-rating]');
+      for (let i = 0; i < fsrsBtns.length; i++) {
+        fsrsBtns[i].addEventListener('click', (e) => {
+          const rating = Number(e.currentTarget.dataset.fsrsRating);
+          finishCurrentReviewItem(sentTextarea.value.trim(), rating);
+        });
+      }
 
       setTimeout(() => sentTextarea.focus(), 20);
     }
@@ -3946,6 +4255,18 @@
           return;
         }
       }
+      if (sess.step === 3) {
+        const ratingMap = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4 };
+        if (Object.prototype.hasOwnProperty.call(ratingMap, e.code)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!e.repeat) {
+            finishCurrentReviewItem(sess.sentenceDraft.trim(), ratingMap[e.code]);
+          }
+          return;
+        }
+      }
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopPropagation();
@@ -4028,6 +4349,9 @@
         break;
       case 'KeyV':
         toggleBlindMode();
+        break;
+      case 'KeyZ':
+        cycleBilingualMode();
         break;
       default:
         break;
@@ -4257,6 +4581,7 @@
       state.lastVideoDuration = NaN;
       state.lastForceReinitAt = 0;
       state.interceptedCache.delete(videoId);
+      state.zhInterceptedCache.delete(videoId);
       state.footerMinimized = false;
       state.lastVisibleView = 'subtitles';
       state.prevViewBeforeB = 'subtitles';
@@ -4345,6 +4670,37 @@
         state.statusType !== 'ready'
       ) {
         applySubtitlePayload(payload);
+      }
+      return;
+    }
+
+    if (data.type === 'ZH_TIMEDTEXT_INTERCEPTED' && data.payload?.videoId) {
+      const payload = data.payload;
+      if (state.adPlaying || isAdShowingInDom()) {
+        return;
+      }
+      state.zhInterceptedCache.set(payload.videoId, payload);
+      if (payload.videoId === state.videoId && state.statusType === 'ready' && state.sentences.length > 0) {
+        applyChineseSubtitlePayload(payload, { silent: false });
+      }
+      return;
+    }
+
+    if (data.type === 'ZH_SUBTITLES_RESULT' && data.payload) {
+      const payload = data.payload;
+      if (payload.videoId !== state.videoId || payload.requestId !== state.activeZhRequestId) {
+        return;
+      }
+      if (payload.ok) {
+        state.zhInterceptedCache.set(payload.videoId, payload);
+        applyChineseSubtitlePayload(payload, { silent: false });
+      } else {
+        state.zhStatus = payload.reason === 'ZH_POT_GATED' ? 'gated' : 'empty';
+        state.zhStatusMessage = payload.message || '当前视频暂无可用中文字幕';
+        updateControlsUI();
+        if (state.bilingualMode !== 'off' && payload.reason !== 'AD_PLAYING') {
+          showToast(state.zhStatusMessage, true);
+        }
       }
       return;
     }

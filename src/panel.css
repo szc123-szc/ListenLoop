@@ -322,6 +322,14 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
+.ytlh-ctrl-btn.is-bilingual-on {
+  background: rgba(48, 209, 88, 0.2);
+  border-color: rgba(48, 209, 88, 0.56);
+  color: #b7f7c9;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
 /* Status banner inside panel */
 .ytlh-banner {
   display: flex;
@@ -352,9 +360,10 @@
   z-index: 2147483647;
   padding: 9px 18px;
   border-radius: 9999px;
-  background: rgba(20, 32, 52, 0.92);
-  border: 1px solid rgba(10, 132, 255, 0.52);
-  color: #edf5ff;
+  background: rgba(16, 24, 38, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(10, 132, 255, 0.56);
+  color: #f2f7ff;
   font-size: 12.5px;
   font-weight: 500;
   text-align: center;
@@ -363,9 +372,9 @@
 }
 
 .ytlh-toast.is-warn {
-  background: rgba(54, 38, 18, 0.92);
-  border-color: rgba(255, 159, 10, 0.55);
-  color: #ffe3b8;
+  background: rgba(40, 28, 12, 0.96);
+  border-color: rgba(255, 159, 10, 0.62);
+  color: #ffe8c2;
 }
 
 /* Main scrollable area — NO backdrop-filter / SVG refraction here for 60fps scrolling */
@@ -620,6 +629,61 @@
 .ytlh-item.is-active .ytlh-item-text {
   color: #ffffff;
   font-weight: 500;
+}
+
+/* Phase 6: Bilingual Chinese translation line (off / peek / show) */
+.ytlh-item-zh {
+  display: none;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.68);
+  word-break: break-word;
+  transition: filter 150ms ease, opacity 150ms ease, color 150ms ease;
+}
+
+.ytlh-item.is-active .ytlh-item-zh {
+  color: rgba(215, 236, 255, 0.88);
+}
+
+.ytlh-list.is-bilingual-show .ytlh-item-zh {
+  display: block;
+}
+
+.ytlh-list.is-bilingual-peek .ytlh-item-zh {
+  display: block;
+  filter: blur(5px);
+  opacity: 0.7;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ytlh-list.is-bilingual-peek .ytlh-item-zh:hover,
+.ytlh-list.is-bilingual-peek .ytlh-item-zh.is-zh-revealed {
+  filter: none;
+  opacity: 1;
+  user-select: text;
+}
+
+.ytlh-list.is-blind .ytlh-item-zh {
+  color: transparent !important;
+  filter: none !important;
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.1) 0px,
+    rgba(255, 255, 255, 0.1) 14px,
+    transparent 14px,
+    transparent 20px
+  );
+  background-size: 100% 8px;
+  background-position: 0 55%;
+  background-repeat: no-repeat;
+  border-radius: 4px;
 }
 
 /* Clickable English word spans inside subtitle text */
@@ -921,6 +985,38 @@
   white-space: nowrap;
 }
 
+.ytlh-vocab-due-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.ytlh-vocab-due-badge.is-new {
+  background: rgba(10, 132, 255, 0.16);
+  border: 1px solid rgba(10, 132, 255, 0.34);
+  color: #96ccff;
+}
+
+.ytlh-vocab-due-badge.is-due {
+  background: rgba(255, 159, 10, 0.18);
+  border: 1px solid rgba(255, 159, 10, 0.42);
+  color: #ffd089;
+}
+
+.ytlh-vocab-due-badge.is-learning {
+  background: rgba(255, 69, 58, 0.16);
+  border: 1px solid rgba(255, 69, 58, 0.36);
+  color: #ffb8b3;
+}
+
+.ytlh-vocab-due-badge.is-scheduled {
+  background: rgba(48, 209, 88, 0.14);
+  border: 1px solid rgba(48, 209, 88, 0.32);
+  color: #9ef0b5;
+}
+
 /* Stage 4: Review Mode UI */
 .ytlh-review-wrap {
   display: flex;
@@ -1152,6 +1248,113 @@
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Phase 5: FSRS 4-level rating buttons */
+.ytlh-fsrs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ytlh-fsrs-title {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ytlh-fsrs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.ytlh-fsrs-btn {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ytlh-fsrs-btn:hover {
+  transform: translateY(-1px);
+}
+
+.ytlh-fsrs-btn:active {
+  transform: translateY(0);
+}
+
+.ytlh-fsrs-btn.is-again {
+  background: rgba(255, 69, 58, 0.14);
+  border-color: rgba(255, 69, 58, 0.36);
+  color: #ffb8b3;
+}
+
+.ytlh-fsrs-btn.is-again:hover {
+  background: rgba(255, 69, 58, 0.24);
+}
+
+.ytlh-fsrs-btn.is-hard {
+  background: rgba(255, 159, 10, 0.14);
+  border-color: rgba(255, 159, 10, 0.36);
+  color: #ffd089;
+}
+
+.ytlh-fsrs-btn.is-hard:hover {
+  background: rgba(255, 159, 10, 0.24);
+}
+
+.ytlh-fsrs-btn.is-good {
+  background: rgba(10, 132, 255, 0.18);
+  border-color: rgba(10, 132, 255, 0.44);
+  color: #a8d4ff;
+}
+
+.ytlh-fsrs-btn.is-good:hover {
+  background: rgba(10, 132, 255, 0.28);
+}
+
+.ytlh-fsrs-btn.is-easy {
+  background: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.36);
+  color: #9ef0b5;
+}
+
+.ytlh-fsrs-btn.is-easy:hover {
+  background: rgba(48, 209, 88, 0.24);
+}
+
+.ytlh-fsrs-btn.is-recommended {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.42), 0 4px 14px rgba(10, 132, 255, 0.24);
+}
+
+.ytlh-fsrs-key {
+  font-size: 10px;
+  opacity: 0.72;
+  line-height: 1;
+}
+
+.ytlh-fsrs-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ytlh-fsrs-interval {
+  font-size: 10.5px;
+  opacity: 0.85;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .ytlh-progress-pill {

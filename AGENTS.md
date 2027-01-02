@@ -1,9 +1,9 @@
 # AGENTS.md — ListenLoop 项目上下文与交接档案
 
-> **最后更新时间**：2026-12-30
+> **最后更新时间**：2027-01-02
 > **项目根目录**：`ListenLoop/`（项目根目录）
-> **当前扩展版本**：`0.4.0`（Manifest V3）
-> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI 改版、337 不规则动词还原与动词+to 短语库扩容（17,047 条）、显示模式重构（窗口单面板三标签页 + 全屏单模块 `Tab` 循环 + 统一液态玻璃悬浮小球 + 可最小化说明栏 + `B`/`Tab` 播放联动）、`B` 键按 `video.currentTime` 实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析（`json3`/`srv3`/`xml`/`vtt`），以及 `S` 键 `document` capture 全局解耦与句暂停状态持久化，均已完成编码、自动化回归与 Edge 实机验收。GitHub 开源文件（`LICENSE` / `README.md` / `.gitignore`）已就绪。**
+> **当前扩展版本**：`0.6.0`（Manifest V3）
+> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI、337 不规则动词还原与短语库扩容（17,047 条）、显示模式重构、`B` 键实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析、`S` 键全局解耦、Phase 5（纯离线 FSRS-4.5 遗忘曲线 + 4 档评分 + JSON 导入智能合并）以及 Phase 6（双语字幕：时间重叠对齐 + 悬停防依赖/常显模式 + `Z` 键 + 原生 ⚙️ 菜单自动捕获中文/自动翻译）均已完成编码、自动化回归与 Edge 实机验收。**
 
 ---
 
@@ -32,8 +32,8 @@ ListenLoop/
 ├── .gitignore                # 排除系统临时文件、构建产物与个人导出数据 (514 B)
 ├── AGENTS.md                 # 本交接文档
 ├── LICENSE                   # MIT License (1,080 B)
-├── README.md                 # 项目说明、功能清单、安装步骤、快捷键表与致谢 (6,779 B)
-├── manifest.json             # MV3 配置（name: ListenLoop, v0.4.0，storage 权限，MAIN + ISOLATED 脚本，WAR 资源） (1,024 B)
+├── README.md                 # 项目说明、功能清单、安装步骤、快捷键表与致谢
+├── manifest.json             # MV3 配置（name: ListenLoop, v0.6.0，storage 权限，MAIN + ISOLATED 脚本，WAR 资源） (1,059 B)
 ├── data/
 │   ├── dict.json             # 离线单词库：18,777 词，788,477 B (770.00 KB)，懒加载
 │   └── phrases.json          # 离线短语库：17,047 条，634,861 B (619.98 KB)，懒加载
@@ -42,14 +42,15 @@ ListenLoop/
 │   ├── icon48.png            # (942 B)
 │   └── icon128.png           # (2,147 B)
 └── src/
-    ├── page-bridge.js        # MAIN world (document_start)：hook fetch/XHR 直接拦截 /api/timedtext 响应体（全 responseType）、纯原生 CC 触发、广告/videoId 监听 (30,470 B)
-    ├── subtitle-parser.js    # json3/srv3/xml/vtt 自适应解析、ASR 标记清洗、带标点感知与未完搭配/否定缩略强制断句合并 (21,292 B)
+    ├── page-bridge.js        # MAIN world (document_start)：hook fetch/XHR 直接拦截 /api/timedtext 响应体（英/中文）、纯原生 CC 与 ⚙️ 菜单自动捕获中文、广告/videoId 监听 (48,288 B)
+    ├── subtitle-parser.js    # json3/srv3/xml/vtt 自适应解析、ASR 标记清洗、自然句合并、双语时间重叠对齐 (24,051 B)
     ├── dict-service.js       # 单词/短语双库懒加载、337 不规则动词+后缀词形还原、短语归一化/包含匹配、整句扫描、复习干扰项抽取 (43,955 B)
-    ├── vocab-store.js        # chrome.storage.local 生词本读写、去重、编辑/删除、JSON & UTF-8 BOM CSV 导出 (7,464 B)
-    ├── review-engine.js      # 纯离线三阶段复习逻辑（选择题、智能挖空、造句记录、今日进度持久化） (12,631 B)
+    ├── fsrs.js               # 纯离线 FSRS-4.5 遗忘曲线调度器（4 状态、4 档评分、预览排期、向后兼容旧词条） (12,851 B)
+    ├── vocab-store.js        # chrome.storage.local 生词本读写、去重、编辑/删除、JSON 导入智能合并、JSON & UTF-8 BOM CSV 导出 (15,161 B)
+    ├── review-engine.js      # 纯离线 FSRS 优先级队列与三阶段复习逻辑（选择题、智能挖空、造句 + 4 档评分、今日进度持久化） (15,626 B)
     ├── liquid-glass.js       # 移植自 shuding/liquid-glass (MIT) 的 SVG 位移滤镜模块，仅作用于面板和弹窗 (13,545 B)
-    ├── content.js            # ISOLATED world：窗口单面板 + 全屏独立单模块 + 统一悬浮小球 + document capture 全局 S 键解耦 + 广告结束/duration 重试状态机 (162,922 B)
-    └── panel.css             # Shadow DOM 内独立深色液态玻璃样式表（单面板、全屏模块、可最小化说明栏、统一悬浮小球、全局弹窗） (34,327 B)
+    ├── content.js            # ISOLATED world：窗口单面板 + 全屏独立单模块 + 统一悬浮小球 + 全局 S 键解耦 + 双语字幕(Z) + FSRS 复习与 JSON 导入 UI (177,278 B)
+    └── panel.css             # Shadow DOM 内独立深色液态玻璃样式表（含 FSRS 4 档评分按钮、到期徽章、双语悬停模糊与浅色模式高对比 Toast） (38,609 B)
 ```
 
 ---
@@ -149,6 +150,9 @@ ListenLoop/
    - **广告切正文与重试状态机（`page-bridge.js` + `content.js`）**：通过 `MutationObserver`（`ad-showing`/`ad-interrupting`）+ `player.getAdState()` 监听广告状态，广告期展示等待提示且不污染正文缓存；广告结束立即清缓存，延迟 `350ms` 若未自然收到新响应则重新拉取；监听 `<video>` `durationchange`/`loadedmetadata` 与播放器 `videoId` 变化自动重载；失败后间隔 `2s` 最多自动重试 `3` 次。
    - **多格式自适应解析（`subtitle-parser.js`）**：`detectSubtitleFormat()` 按响应体内容自动识别 `json3` / `srv3`（保留 `<s>` 缩略词间距）/ 经典 `xml` / `vtt`（兼容可选 `)]}'` 前缀），不依赖 URL `fmt` 参数。
    - **全局 `S` 键解耦与状态持久化（`content.js`）**：键盘监听统一挂在 `document` capture 层，`KeyS` 在 `hidden` 小球 / 全屏 / 生词本 / 复习（非输入框焦点）状态下均可独立切换句暂停并弹 Toast 提示；切换面板或缩成小球时不重置 `pausedAtSentenceIndex` 与 `targetSentenceIndex`，且 `isSyncLoopNeeded()` 在 `pauseMode === 'sentence'` 时保持 `rAF` 运行，确保小球模式下句尾自动暂停与切回后按 `S` 自动恢复播放均正常生效。
+   - **双语字幕零侵入捕获与时间重叠对齐（`page-bridge.js` + `subtitle-parser.js` + `content.js`）**：
+     - 中文获取顺序：已拦截缓存 → 只读直连自带中文轨 → 只读直连 `&tlang=zh-Hans` → **方案 A 原生菜单自动触发**（注入临时 `<style id="ytlh-stealth-yt-menu">` 防闪烁，自动点原生 ⚙️ 设置 → `字幕 / Subtitles/CC` → 优先自带「中文（简体）」否则进「自动翻译 / Auto-translate → 中文（简体）」，全程 0 次 `player.setOption` 写入，`finally` 自动关闭菜单并恢复 CC 原状态）；
+     - `alignBilingualSubtitles(enSentences, zhCues)` 按最大时间区间重叠将细粒度中文 cue 精准挂到对应英文句（不按索引硬对齐，不重复、不漂移）；支持 `off`（仅英文）/ `peek`（悬停或单击单句解锁防依赖）/ `show`（常显双语）三种模式并联动盲听模式 `V`。
 2. **ASR 标记清洗与例句兜底清洗（`subtitle-parser.js`、`vocab-store.js`）**：
    - 断句合并**之前**执行 `cleanSubtitleText()`：先解码 HTML 实体（把 `&gt;&gt;` 还原为 `>>`），再清除 `>>` / `>>>`、常见 ASR 音效标签（`[music]`、`[laughter]`、`[applause]`、`[ __ ]`、`(music)` 等）与音符 `♪`；
    - `vocab-store.js` 在 `buildVocabItem()` 时再次调用 `cleanSubtitleText()`，确保保存的例句无杂质。
@@ -161,6 +165,7 @@ ListenLoop/
    - **整句检测 `scanSentenceForPhrases()` 当前代码状态**：用户已明确要求**回退并保持在“Phase A 精确/归一化最长匹配 + Phase B 带冠词与介词尾过滤的核心包含匹配”版本**（即保留整句中 `excited to → be excited to`、`forward to → look forward to` 命中，同时过滤 `the day` / `the team` 等普通 `<冠词><名词>` 误报）。注：之前曾试验过“整句仅严格全词匹配 + 禁止 `the/a/an` 开头”版本，后按用户指令回退；新会话不要擅自改回严格模式，除非用户重新提出。
 5. **本地存储键名与数据 Schema（`chrome.storage.local`）**：
    - `ytlh_panel_layout`：`{ windowed, fs_subtitles, fs_detect, fs_vocab, fs_review, orb }`（各自独立记忆拖拽位置与宽度；面板/说明栏显隐状态不持久化）
+   - `ytlh_bilingual_mode`：`'off' | 'peek' | 'show'`（双语字幕显示模式偏好，默认 `'off'`）
    - `ytlh_vocab_list`：数组，单条结构：
      ```json
      {
@@ -176,7 +181,19 @@ ListenLoop/
          "count": 0,
          "correct": 0,
          "lastReviewedAt": null,
-         "userSentences": [{ "text": "...", "createdAt": 1766900000000 }]
+         "lastRating": null,
+         "userSentences": [{ "text": "...", "createdAt": 1766900000000 }],
+         "fsrs": {
+           "state": 0,
+           "stability": 0,
+           "difficulty": 0,
+           "elapsedDays": 0,
+           "scheduledDays": 0,
+           "reps": 0,
+           "lapses": 0,
+           "due": 1766900000000,
+           "lastReview": null
+         }
        }
      }
      ```
@@ -234,10 +251,20 @@ ListenLoop/
 - **失败自动重试与 `duration` 检测**：拉取失败间隔 `2s` 最多自动重试 `3` 次；`duration` 或播放器 `videoId` 变化自动清缓存并重载。
 - **`S` 键全局解耦（Edge 14/14 自动化 + 实机通过）**：窗口小球与全屏小球状态下按 `S` 均能切换句暂停并弹 Toast 提示；句尾自动暂停触发后缩小再放大（或直接在小球状态），`pausedAtSentenceIndex` 不被重置，按 `S` 立即关闭句暂停并自动继续播放（无需先按空格）；YouTube 搜索框与插件输入框聚焦时按 `S` 不被拦截。
 
+### 7.8 Phase 5：纯离线 FSRS-4.5 遗忘曲线 + 4 档评分 + JSON 导入合并验收（Edge 13/13 自动化 + 实机通过）
+- **FSRS 调度数学与队列**：`forgettingCurve(S, S) === 0.9`，四档评分间隔严格递增（`Again < Hard < Good < Easy`），复习队列优先排期「到期学习/重学词 → 到期复习词 → 新词」，兼容历史无 `fsrs` 字段生词。
+- **4 档评分交互**：第 3 步（造句与评分）展示 4 个彩色评分按钮及实时排期预览、推荐高亮；支持鼠标点击或非输入焦点的 `1`–`4` 快评（造句框聚焦时按 `1`–`4` 正常输入数字）；生词本卡片显示 `新词` / `待复习` / `X 天后` 状态徽章。
+- **JSON 导入智能合并**：工具栏「导入 JSON」支持标准数组及 `{ items / vocabList / data }` 格式，按小写词条去重合并，保留本地记录、合并去重造句、取更新的 FSRS 排期并弹 Toast 统计（`新增 / 合并 / 跳过`）。
+
+### 7.9 Phase 6：双语字幕 + 原生 ⚙️ 菜单自动捕获验收（Edge 自动化 + 实机通过）
+- **时间戳对齐**：`json3`/`srv3`/`xml`/`vtt` 中文 cue 按最大时间区间重叠对齐英文自然句，无重复、无漂移，中文标点/汉字间无多余空格。
+- **防依赖三模式（`Z` 键）**：`仅英文 (off) → 悬停中文 (peek) → 常显双语 (show)` 循环切换并持久化；`peek` 模式下悬停或单击单句解锁，不触发跳转；开启盲听 `V` 同步遮挡英中两行。
+- **方案 A 原生菜单自动触发**：直连受 POT 限制时，自动静默点原生 ⚙️ 设置 → 字幕 → 原生中文 / 自动翻译 → 中文（简体）（兼容中/英文 YouTube 界面，0 次 `player.setOption` 调用），拦截响应体后自动关菜单并恢复 CC 原状态；浅色模式下 Toast 清晰可读。
+
 ---
 
-## 8. 后续迭代待办（MVP 全部验收通过后再启动）
-- 双语字幕（中文字幕轨或按需翻译接口）
-- 接入大模型 API：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句
-- 接入开源 FSRS 遗忘曲线算法替代顺序复习
-- 移动端：纯前端 PWA 复习网页（JSON 导入/导出同步生词），后续再考虑安卓 App
+## 8. 后续迭代待办
+- [x] ~~Phase 5：接入开源 FSRS 遗忘曲线算法 + 4 档评分 + JSON 导入合并~~（已完成，`v0.5.0`）
+- [x] ~~Phase 6：双语字幕（原生中文轨 / 自动翻译 + 原生菜单自动捕获 + 悬停防依赖）~~（已完成，`v0.6.0`）
+- [ ] Phase 7：接入大模型 API（BYOK 自填 Key）：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句（可选按句 AI 翻译）
+- [ ] Phase 8：移动端纯前端 PWA 复习网页（JSON 导入/导出同步生词，复用 FSRS 引擎），后续再考虑安卓 App

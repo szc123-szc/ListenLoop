@@ -285,32 +285,107 @@
   }
 
   /**
-   * Build the review queue in order, putting items not yet reviewed today first.
+   * Build the FSRS-prioritized review queue:
+   * 1. Due learning / relearning / review items (most overdue first)
+   * 2. New items (oldest createdAt first)
+   * 3. Future scheduled items (only returned when forceAll/early review is used)
    */
-  function buildReviewQueue(vocabList, daily) {
+  function buildReviewQueue(vocabList, daily, now) {
     const list = Array.isArray(vocabList) ? vocabList : [];
+    const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
     const doneSet = new Set(daily?.reviewedIds || []);
-    const pending = list.filter((it) => !doneSet.has(it.id));
+    const fsrsMod = root?.YTListeningFSRS || null;
+
+    if (!fsrsMod) {
+      const pending = list.filter((it) => !doneSet.has(it.id));
+      return {
+        queue: pending.length > 0 ? pending : list.slice(),
+        allCompletedToday: list.length > 0 && pending.length === 0,
+        completedTodayCount: list.filter((it) => doneSet.has(it.id)).length,
+        totalCount: list.length,
+        dueCount: pending.length,
+        newCount: 0,
+        learningCount: 0,
+        scheduledCount: list.length - pending.length,
+        nextDueAt: null
+      };
+    }
+
+    const dueLearning = [];
+    const dueReview = [];
+    const newItems = [];
+    const scheduledItems = [];
+    let nextDueAt = null;
+
+    for (const item of list) {
+      const card = fsrsMod.normalizeCard(item?.review?.fsrs, ts);
+      if (card.state === fsrsMod.STATE.NEW) {
+        newItems.push({ item, card });
+      } else if (card.due <= ts) {
+        if (card.state === fsrsMod.STATE.LEARNING || card.state === fsrsMod.STATE.RELEARNING) {
+          dueLearning.push({ item, card });
+        } else {
+          dueReview.push({ item, card });
+        }
+      } else {
+        scheduledItems.push({ item, card });
+        if (nextDueAt === null || card.due < nextDueAt) {
+          nextDueAt = card.due;
+        }
+      }
+    }
+
+    dueLearning.sort((a, b) => a.card.due - b.card.due);
+    dueReview.sort((a, b) => a.card.due - b.card.due);
+    newItems.sort((a, b) => (Number(a.item.createdAt) || 0) - (Number(b.item.createdAt) || 0));
+    scheduledItems.sort((a, b) => a.card.due - b.card.due);
+
+    const priorityEntries = [...dueLearning, ...dueReview, ...newItems];
+    const priorityItems = priorityEntries.map((x) => x.item);
+    const earlyItems = scheduledItems.map((x) => x.item);
+
     return {
-      queue: pending.length > 0 ? pending : list.slice(),
-      allCompletedToday: list.length > 0 && pending.length === 0,
+      queue: priorityItems.length > 0 ? priorityItems : earlyItems,
+      allCompletedToday: list.length > 0 && priorityItems.length === 0,
       completedTodayCount: list.filter((it) => doneSet.has(it.id)).length,
-      totalCount: list.length
+      totalCount: list.length,
+      dueCount: dueLearning.length + dueReview.length,
+      learningCount: dueLearning.length,
+      newCount: newItems.length,
+      scheduledCount: scheduledItems.length,
+      nextDueAt
     };
   }
 
   /**
-   * Pure helper: record completion of one reviewed vocab item (updating both vocabList & daily progress).
+   * Pure helper: record completion of one reviewed vocab item (updating FSRS schedule,
+   * review stats, userSentences, and daily progress).
    */
   function recordItemReview(vocabList, daily, itemId, outcome) {
-    const today = getTodayDateStr();
+    const now = Number.isFinite(Number(outcome?.now)) ? Number(outcome.now) : Date.now();
+    const today = getTodayDateStr(now);
     const nextDaily = normalizeDailyRecord(daily, today);
+    const fsrsMod = root?.YTListeningFSRS || null;
+
+    const explicitRating =
+      outcome?.rating >= 1 && outcome?.rating <= 4 ? Math.floor(Number(outcome.rating)) : null;
+    const choiceOk = outcome?.choiceCorrect !== false;
+    const clozeOk = outcome?.clozeCorrect !== false;
+    const rating =
+      explicitRating ||
+      (fsrsMod ? fsrsMod.suggestRating(choiceOk, clozeOk) : choiceOk && clozeOk ? 3 : 1);
+    const passed = explicitRating ? rating >= 2 : choiceOk && clozeOk;
+
+    let nextCard = null;
+    let nextIntervalText = '';
+
     const nextList = (vocabList || []).map((item) => {
       if (item.id !== itemId) return item;
       const prevReview = item.review || {
         count: 0,
         correct: 0,
         lastReviewedAt: null,
+        lastRating: null,
         userSentences: []
       };
       const prevSentences = Array.isArray(prevReview.userSentences)
@@ -320,20 +395,28 @@
       if (userSentence) {
         prevSentences.unshift({
           text: userSentence,
-          createdAt: Date.now()
+          createdAt: now
         });
       }
 
-      const passed = Boolean(outcome?.choiceCorrect !== false && outcome?.clozeCorrect !== false);
+      const nextReview = {
+        count: (Number(prevReview.count) || 0) + 1,
+        correct: (Number(prevReview.correct) || 0) + (passed ? 1 : 0),
+        lastReviewedAt: now,
+        lastRating: rating,
+        userSentences: prevSentences
+      };
+
+      if (fsrsMod) {
+        const scheduled = fsrsMod.schedule(prevReview.fsrs, rating, now);
+        nextCard = scheduled.card;
+        nextIntervalText = scheduled.intervalText;
+        nextReview.fsrs = scheduled.card;
+      }
 
       return {
         ...item,
-        review: {
-          count: (Number(prevReview.count) || 0) + 1,
-          correct: (Number(prevReview.correct) || 0) + (passed ? 1 : 0),
-          lastReviewedAt: Date.now(),
-          userSentences: prevSentences
-        }
+        review: nextReview
       };
     });
 
@@ -341,11 +424,11 @@
       nextDaily.reviewedIds = [...nextDaily.reviewedIds, itemId];
     }
     nextDaily.totalAnswered += 1;
-    if (outcome?.choiceCorrect !== false && outcome?.clozeCorrect !== false) {
+    if (passed) {
       nextDaily.correctCount += 1;
     }
 
-    return { vocabList: nextList, daily: nextDaily };
+    return { vocabList: nextList, daily: nextDaily, rating, nextCard, nextIntervalText };
   }
 
   const api = {
