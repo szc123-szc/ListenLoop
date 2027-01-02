@@ -1,12 +1,12 @@
 /**
- * ListenLoop Android — Mobile YouTube WebView Bridge
+ * ListenLoop Android — Mobile YouTube WebView Bridge (v0.9.1)
  *
  * Injected into https://m.youtube.com/watch?v=... inside the top 16:9 player WebView.
  * Responsibilities:
- * 1. Hide m.youtube.com chrome (header, comments, recommendations, open-in-app banners) so ONLY the clean video player fills the top 16:9 frame.
+ * 1. Keep the top 16:9 frame clean while preserving native YouTube ⚙️ settings / quality / caption popups above the player.
  * 2. Passively hook fetch & XHR to capture /api/timedtext English & Chinese response bodies directly from the player's own requests.
- * 3. Stream high-frequency playback telemetry (currentTime, paused, duration, adPlaying, title) to MainActivity -> bottom ListenLoop panel.
- * 4. Execute playback commands (play / pause / seek / setBlind / triggerCaptions / requestZh) sent from the bottom panel.
+ * 3. Support native-menu automatic Chinese / auto-translate caption capture (Phase 6 parity) plus manual caption selection sync.
+ * 4. Expose video quality inspection/switching, playback speed control, blind-mode CC hiding, and 80ms playback telemetry.
  */
 (function () {
   if (window.__LL_YT_BRIDGE__) {
@@ -16,6 +16,7 @@
 
   const STYLE_ID = 'll-mobile-yt-clean-style';
   const BLIND_STYLE_ID = 'll-mobile-yt-blind-style';
+  const STEALTH_MENU_STYLE_ID = 'll-mobile-yt-stealth-menu-style';
   const origFetch = window.fetch;
   const origXhrOpen = XMLHttpRequest.prototype.open;
   const origXhrSend = XMLHttpRequest.prototype.send;
@@ -23,9 +24,17 @@
   let lastSentEnKey = '';
   let lastSentZhKey = '';
   let lastTitle = '';
+  let lastQualitySig = '';
   let autoTriggerScheduled = false;
   let hasCapturedEnForCurrentVideo = false;
+  let cachedZhPayload = null;
+  let zhCaptureInFlight = false;
+  const zhWaiters = [];
   let currentUrlVideoId = getVideoIdFromUrl(window.location.href);
+
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
 
   function postNative(obj) {
     try {
@@ -67,10 +76,38 @@
 
   function isAdPlayingNow() {
     const player = document.querySelector('#movie_player, .html5-video-player');
-    if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
-      return true;
+    return Boolean(
+      player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))
+    );
+  }
+
+  function notifyZhWaiters(payload) {
+    while (zhWaiters.length > 0) {
+      const fn = zhWaiters.shift();
+      try {
+        fn(payload);
+      } catch (_) {}
     }
-    return false;
+  }
+
+  function waitForZhTimedtext(timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        const idx = zhWaiters.indexOf(onHit);
+        if (idx >= 0) zhWaiters.splice(idx, 1);
+        resolve(null);
+      }, timeoutMs);
+      function onHit(payload) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(payload);
+      }
+      zhWaiters.push(onHit);
+    });
   }
 
   function handleCapturedTimedtext(urlStr, bodyText, source) {
@@ -95,16 +132,19 @@
 
     if (isChineseLang(tlang) || (isChineseLang(lang) && !tlang)) {
       const key = `${vid}:${tlang || lang}:${text.length}`;
-      if (key === lastSentZhKey) return;
-      lastSentZhKey = key;
-      postNative({
+      const payload = {
         type: 'ZH_TIMEDTEXT',
         videoId: vid,
         lang: tlang || lang,
         fmt,
         body: text,
         source: source || 'hook'
-      });
+      };
+      cachedZhPayload = payload;
+      notifyZhWaiters(payload);
+      if (key === lastSentZhKey) return;
+      lastSentZhKey = key;
+      postNative(payload);
       return;
     }
 
@@ -177,7 +217,7 @@
     return origXhrSend.apply(this, args);
   };
 
-  // Inject clean full-bleed 16:9 player CSS
+  // Clean 16:9 player CSS WITHOUT covering native YouTube ⚙️ settings / quality / caption menus!
   function ensureCleanPlayerCss() {
     if (!document.head && !document.documentElement) return;
     if (document.getElementById(STYLE_ID)) return;
@@ -220,7 +260,7 @@
         margin: 0 !important;
         padding: 0 !important;
         background: #000 !important;
-        z-index: 9999 !important;
+        z-index: 1 !important;
       }
       video.html5-main-video {
         width: 100vw !important;
@@ -228,6 +268,22 @@
         left: 0 !important;
         top: 0 !important;
         object-fit: contain !important;
+      }
+      /* Keep YouTube native settings, quality, and caption bottom-sheets / popups ABOVE the player */
+      bottom-sheet-container,
+      ytm-bottom-sheet-renderer,
+      .bottom-sheet-media-menu-item,
+      .menu-container,
+      ytm-menu-renderer,
+      .ytp-popup,
+      .ytp-settings-menu,
+      tp-yt-iron-dropdown,
+      dialog,
+      [role="dialog"],
+      [role="menu"] {
+        z-index: 100000 !important;
+        max-height: 100vh !important;
+        overflow-y: auto !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -254,11 +310,39 @@
     }
   }
 
+  function setStealthMenuHidden(hidden) {
+    const existing = document.getElementById(STEALTH_MENU_STYLE_ID);
+    if (hidden) {
+      if (!existing && (document.head || document.documentElement)) {
+        const s = document.createElement('style');
+        s.id = STEALTH_MENU_STYLE_ID;
+        s.textContent = `
+          bottom-sheet-container,
+          ytm-bottom-sheet-renderer,
+          .ytp-popup,
+          .ytp-settings-menu,
+          [role="dialog"] {
+            opacity: 0.01 !important;
+          }
+        `;
+        (document.head || document.documentElement).appendChild(s);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }
+
+  function getPlayerEl() {
+    return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+  }
+
+  function getVideoEl() {
+    return document.querySelector('video.html5-main-video') || document.querySelector('video');
+  }
+
   function getCaptionTracks() {
     try {
-      const pr =
-        document.getElementById('movie_player')?.getPlayerResponse?.() ||
-        window.ytInitialPlayerResponse;
+      const pr = getPlayerEl()?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
       const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
       return Array.isArray(tracks) ? tracks : [];
     } catch (_) {
@@ -314,51 +398,187 @@
     return null;
   }
 
+  function findSettingsButton() {
+    const selectors = [
+      'button.player-settings-icon',
+      'button.ytp-settings-button',
+      'button[aria-label*="设置"]',
+      'button[aria-label*="设定"]',
+      'button[aria-label*="Settings"]',
+      'button[aria-label*="More options"]',
+      'button[aria-label*="更多选项"]'
+    ];
+    for (let i = 0; i < selectors.length; i++) {
+      const list = document.querySelectorAll(selectors[i]);
+      for (let j = 0; j < list.length; j++) {
+        const rect = list[j].getBoundingClientRect();
+        if (rect.width > 8 && rect.height > 8) return list[j];
+      }
+    }
+    return null;
+  }
+
+  function findMenuItems() {
+    const selectors = [
+      '.ytp-menuitem',
+      'ytm-menu-item',
+      'ytm-menu-service-item-renderer',
+      'yt-list-item-view-model',
+      '.bottom-sheet-media-menu-item',
+      '[role="menuitem"]',
+      '[role="menuitemradio"]',
+      'bottom-sheet-container button',
+      'bottom-sheet-container [role="button"]',
+      'dialog button'
+    ];
+    const results = [];
+    const seen = new Set();
+    for (let i = 0; i < selectors.length; i++) {
+      const nodes = document.querySelectorAll(selectors[i]);
+      for (let j = 0; j < nodes.length; j++) {
+        const el = nodes[j];
+        if (seen.has(el)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 20 && rect.height > 12) {
+          seen.add(el);
+          results.push(el);
+        }
+      }
+    }
+    return results;
+  }
+
+  function findMenuItemByRegex(re) {
+    const items = findMenuItems();
+    for (let i = 0; i < items.length; i++) {
+      const txt = String(items[i].innerText || items[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt && re.test(txt)) return items[i];
+    }
+    return null;
+  }
+
+  function closeAnyOpenMenu() {
+    try {
+      const scrim = document.querySelector('.scrim, .bottom-sheet-backdrop, tp-yt-iron-overlay-backdrop');
+      if (scrim) {
+        scrim.click();
+        return;
+      }
+      const closeBtn = document.querySelector(
+        'bottom-sheet-container button[aria-label*="关闭"], bottom-sheet-container button[aria-label*="Close"]'
+      );
+      if (closeBtn) {
+        closeBtn.click();
+        return;
+      }
+      const player = getPlayerEl();
+      if (player) player.click();
+    } catch (_) {}
+  }
+
+  async function wakePlayerControls() {
+    const player = getPlayerEl();
+    if (player) {
+      try {
+        player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+        player.click();
+      } catch (_) {}
+      await sleep(220);
+    }
+  }
+
   async function triggerEnglishCaptions() {
     if (isAdPlayingNow()) return;
-
     const tracks = getCaptionTracks();
     const enTrack = pickEnglishTrack(tracks);
 
-    // 1. Try direct fetch first (instant when video is not POT-gated)
     if (enTrack && (await tryDirectTrackFetch(enTrack, ''))) {
       return;
     }
 
-    // 2. Wake player controls & toggle native CC button to trigger player's own POT-signed /api/timedtext
-    const player = document.querySelector('#movie_player, .html5-video-player');
-    if (player) {
-      try {
-        player.click();
-      } catch (_) {}
-    }
+    await wakePlayerControls();
+    if (hasCapturedEnForCurrentVideo) return;
 
-    setTimeout(() => {
-      if (hasCapturedEnForCurrentVideo) return;
-      const ccBtn = findMobileCcButton();
-      if (ccBtn) {
-        const pressed = ccBtn.getAttribute('aria-pressed') === 'true';
-        ccBtn.click();
-        if (pressed) {
-          setTimeout(() => {
-            const btn2 = findMobileCcButton();
-            if (btn2 && btn2.getAttribute('aria-pressed') !== 'true') {
-              btn2.click();
-            }
-          }, 450);
-        }
-      } else if (tracks.length === 0) {
-        postNative({
-          type: 'SUBTITLES_STATUS',
-          videoId: getVideoIdFromUrl(window.location.href),
-          status: 'no_captions',
-          message: '当前视频未检测到英文字幕轨（可点击视频画面开启 CC 按钮再点「重载字幕」重试）'
-        });
+    const ccBtn = findMobileCcButton();
+    if (ccBtn) {
+      const pressed = ccBtn.getAttribute('aria-pressed') === 'true';
+      ccBtn.click();
+      if (pressed) {
+        setTimeout(() => {
+          const btn2 = findMobileCcButton();
+          if (btn2 && btn2.getAttribute('aria-pressed') !== 'true') {
+            btn2.click();
+          }
+        }, 450);
       }
-    }, 350);
+    } else if (tracks.length === 0) {
+      postNative({
+        type: 'SUBTITLES_STATUS',
+        videoId: getVideoIdFromUrl(window.location.href),
+        status: 'no_captions',
+        message: '当前视频未检测到英文字幕轨（可点击视频画面开启 CC 按钮再点「↻ 字幕」重试）'
+      });
+    }
+  }
+
+  async function triggerChineseCaptionsViaNativeMenu() {
+    if (zhCaptureInFlight || isAdPlayingNow()) return false;
+    zhCaptureInFlight = true;
+    setStealthMenuHidden(true);
+
+    try {
+      await wakePlayerControls();
+      const settingsBtn = findSettingsButton();
+      if (!settingsBtn) return false;
+
+      const waitPromise = waitForZhTimedtext(5500);
+      settingsBtn.click();
+      await sleep(360);
+
+      // Step 1: Click Captions / Subtitles entry
+      const captionsItem = findMenuItemByRegex(/(字幕|Captions|Subtitles)/i);
+      if (!captionsItem) return false;
+      captionsItem.click();
+      await sleep(380);
+
+      // Step 2: Check for native Simplified Chinese track first
+      const nativeZhItem = findMenuItemByRegex(/(中文（简体）|中文\(简体\)|中文（中国）|Chinese\s*\(Simplified\)|^中文$)/i);
+      if (nativeZhItem) {
+        nativeZhItem.click();
+        const hit = await waitPromise;
+        return Boolean(hit);
+      }
+
+      // Step 3: Click Auto-translate -> Simplified Chinese
+      const autoTransItem = findMenuItemByRegex(/(自动翻译|自動翻譯|Auto-translate)/i);
+      if (!autoTransItem) return false;
+      autoTransItem.click();
+      await sleep(380);
+
+      const zhOption = findMenuItemByRegex(/(中文（简体）|中文\(简体\)|Chinese\s*\(Simplified\))/i);
+      if (!zhOption) return false;
+      zhOption.click();
+
+      const hit = await waitPromise;
+      return Boolean(hit);
+    } catch (_) {
+      return false;
+    } finally {
+      closeAnyOpenMenu();
+      await sleep(160);
+      setStealthMenuHidden(false);
+      zhCaptureInFlight = false;
+    }
   }
 
   async function triggerChineseCaptions() {
+    // 1. Reuse already intercepted Chinese subtitles for current video
+    if (cachedZhPayload && cachedZhPayload.videoId === currentUrlVideoId) {
+      postNative(cachedZhPayload);
+      return;
+    }
+
+    // 2. Try fast direct fetch (works when track is not POT-gated)
     const tracks = getCaptionTracks();
     const zhTrack = pickChineseTrack(tracks);
     if (zhTrack && (await tryDirectTrackFetch(zhTrack, ''))) {
@@ -368,23 +588,94 @@
     if (enTrack && (await tryDirectTrackFetch(enTrack, 'zh-Hans'))) {
       return;
     }
+
+    // 3. Plan A: Stealth native ⚙️ menu automation (triggers player's own POT-signed Chinese timedtext!)
+    const ok = await triggerChineseCaptionsViaNativeMenu();
+    if (ok) return;
+
+    // 4. Honest fallback guidance: user can tap ⚙️ in top video and pick Chinese; our hook syncs it immediately!
     postNative({
       type: 'ZH_STATUS',
-      videoId: getVideoIdFromUrl(window.location.href),
-      status: 'unavailable',
-      message: '当前视频暂无法直接获取中文字幕轨（可使用 AI 译 或桌面端自动捕获）'
+      videoId: currentUrlVideoId,
+      status: 'manual_hint',
+      message: '请轻点上方视频右上角 ⚙️ → 字幕 → 选择「中文（简体）」或自动翻译，选完即自动同步到下方双语！'
     });
   }
 
-  function getVideoEl() {
-    return document.querySelector('video.html5-main-video') || document.querySelector('video');
+  // Quality inspection & switching
+  function readQualityInfo() {
+    const player = getPlayerEl();
+    let levels = [];
+    let current = 'auto';
+    try {
+      if (player && typeof player.getAvailableQualityLevels === 'function') {
+        const raw = player.getAvailableQualityLevels();
+        if (Array.isArray(raw)) {
+          levels = raw.filter((x) => typeof x === 'string' && x);
+        }
+      }
+      if (player && typeof player.getPlaybackQuality === 'function') {
+        current = String(player.getPlaybackQuality() || 'auto');
+      }
+    } catch (_) {}
+    return { levels, current };
+  }
+
+  function pushQualityInfo(force) {
+    const info = readQualityInfo();
+    const sig = `${info.current}|${info.levels.join(',')}`;
+    if (!force && sig === lastQualitySig) return;
+    lastQualitySig = sig;
+    postNative({
+      type: 'QUALITY_INFO',
+      videoId: currentUrlVideoId,
+      current: info.current,
+      levels: info.levels
+    });
+  }
+
+  function applyQuality(level) {
+    const player = getPlayerEl();
+    const target = String(level || 'auto');
+    let applied = false;
+    try {
+      if (player) {
+        if (target === 'auto') {
+          if (typeof player.setPlaybackQualityRange === 'function') {
+            player.setPlaybackQualityRange('tiny', 'highres');
+            applied = true;
+          }
+        } else {
+          if (typeof player.setPlaybackQualityRange === 'function') {
+            player.setPlaybackQualityRange(target, target);
+            applied = true;
+          }
+          if (typeof player.setPlaybackQuality === 'function') {
+            player.setPlaybackQuality(target);
+            applied = true;
+          }
+        }
+      }
+    } catch (_) {}
+
+    setTimeout(() => pushQualityInfo(true), 500);
+    if (!applied) {
+      openNativePlayerSettings();
+    }
+  }
+
+  async function openNativePlayerSettings() {
+    setStealthMenuHidden(false);
+    await wakePlayerControls();
+    const btn = findSettingsButton();
+    if (btn) {
+      btn.click();
+    }
   }
 
   function getVideoTitle() {
     try {
-      const pr =
-        document.getElementById('movie_player')?.getPlayerResponse?.() ||
-        window.ytInitialPlayerResponse;
+      const pr = getPlayerEl()?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
       const t = pr?.videoDetails?.title;
       if (t) return String(t).trim();
     } catch (_) {}
@@ -420,6 +711,20 @@
       case 'setBlind':
         setBlindNativeCaptions(Boolean(cmd.hidden));
         break;
+      case 'setQuality':
+        applyQuality(cmd.quality);
+        break;
+      case 'getQuality':
+        pushQualityInfo(true);
+        break;
+      case 'openNativeSettings':
+        openNativePlayerSettings();
+        break;
+      case 'setRate':
+        if (video && Number.isFinite(Number(cmd.rate))) {
+          video.playbackRate = Math.min(Math.max(Number(cmd.rate), 0.5), 2.0);
+        }
+        break;
       case 'triggerCaptions':
         hasCapturedEnForCurrentVideo = false;
         lastSentEnKey = '';
@@ -445,6 +750,8 @@
       autoTriggerScheduled = false;
       lastSentEnKey = '';
       lastSentZhKey = '';
+      lastQualitySig = '';
+      cachedZhPayload = null;
     }
 
     const title = getVideoTitle();
@@ -452,6 +759,8 @@
       lastTitle = title;
       postNative({ type: 'VIDEO_META', videoId: currentUrlVideoId, title });
     }
+
+    pushQualityInfo(false);
 
     const video = getVideoEl();
     if (video) {

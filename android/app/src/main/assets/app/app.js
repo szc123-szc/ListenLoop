@@ -18,6 +18,19 @@
 
   const PREF_KEY = 'ytlh_android_prefs';
   const BILINGUAL_CYCLE = ['off', 'peek', 'show'];
+  const RATE_CYCLE = [1.0, 0.8, 0.9, 1.25];
+  const QUALITY_LABELS = {
+    highres: '4K',
+    hd2160: '2160p',
+    hd1440: '1440p',
+    hd1080: '1080p',
+    hd720: '720p',
+    large: '480p',
+    medium: '360p',
+    small: '240p',
+    tiny: '144p',
+    auto: '自动'
+  };
 
   const state = {
     activeTab: 'listen', // 'listen' | 'review' | 'vocab' | 'sync' | 'settings'
@@ -33,6 +46,9 @@
     currentTime: 0,
     paused: true,
     adPlaying: false,
+    qualityCurrent: 'auto',
+    qualityLevels: [],
+    playbackRate: 1.0,
 
     // Listening controls
     pauseMode: 'sentence', // 'sentence' | 'continuous'
@@ -287,11 +303,27 @@
       state.activeIndex = -1;
       state.targetSentenceIndex = -1;
       state.pausedAtSentenceIndex = -1;
+      state.qualityCurrent = 'auto';
+      state.qualityLevels = [];
+      state.playbackRate = 1.0;
       state.detectOpen = false;
       state.detectData = null;
       state.aiTranslations.clear();
       AI?.clearSessionCaches();
       switchTab('listen');
+      return;
+    }
+
+    if (ev.type === 'QUALITY_INFO') {
+      if (ev.current) state.qualityCurrent = String(ev.current);
+      if (Array.isArray(ev.levels) && ev.levels.length > 0) {
+        state.qualityLevels = ev.levels;
+      }
+      const qBtn = mainEl.querySelector('[data-action="open-quality"]');
+      if (qBtn) {
+        const lbl = QUALITY_LABELS[state.qualityCurrent] || '画质';
+        qBtn.textContent = `画质:${lbl}`;
+      }
       return;
     }
 
@@ -334,8 +366,11 @@
         const zhCues = Parser.parseRawCues ? Parser.parseRawCues(ev.body, ev.fmt || 'json3') : Parser.parseSubtitles(ev.body, ev.fmt || 'json3');
         if (zhCues && zhCues.length > 0) {
           state.zhTranslations = Parser.alignBilingualSubtitles(state.sentences, zhCues);
+          if (state.bilingualMode === 'off') {
+            state.bilingualMode = 'show';
+          }
           if (state.activeTab === 'listen') renderListenTab();
-          showToast('双语中文字幕已对齐', false);
+          showToast('双语中文字幕已同步对齐', false);
         }
       } catch (_) {}
       return;
@@ -731,6 +766,8 @@
             ${bilingualLabels[state.bilingualMode]}
           </button>
           <button type="button" class="ll-ctrl ll-ctrl-chip ${state.detectOpen ? 'is-on' : ''}" data-action="toggle-detect">短语</button>
+          <button type="button" class="ll-ctrl ll-ctrl-chip" data-action="open-quality">画质:${escapeHtml(QUALITY_LABELS[state.qualityCurrent] || '自动')}</button>
+          <button type="button" class="ll-ctrl ll-ctrl-chip ${state.playbackRate !== 1.0 ? 'is-on' : ''}" data-action="cycle-rate">${state.playbackRate}x</button>
           <button type="button" class="ll-ctrl ll-ctrl-chip" data-action="reload-subs">↻ 字幕</button>
           <button type="button" class="ll-ctrl ll-ctrl-chip" data-action="change-video">换视频</button>
         </div>
@@ -777,6 +814,15 @@
       renderListenTab();
     });
     mainEl.querySelector('[data-action="toggle-detect"]').addEventListener('click', openPhraseDetectForCurrentSentence);
+    mainEl.querySelector('[data-action="open-quality"]').addEventListener('click', openQualityModal);
+    mainEl.querySelector('[data-action="cycle-rate"]').addEventListener('click', () => {
+      const idx = RATE_CYCLE.indexOf(state.playbackRate);
+      const next = RATE_CYCLE[(idx + 1) % RATE_CYCLE.length];
+      state.playbackRate = next;
+      sendPlayerCmd({ action: 'setRate', rate: next });
+      renderListenTab();
+      showToast(`播放速度已切换为 ${next}x`, false);
+    });
     mainEl.querySelectorAll('[data-action="reload-subs"]').forEach((b) =>
       b.addEventListener('click', () => {
         state.subtitleStatus = 'loading';
@@ -870,6 +916,54 @@
         try { sentenceRowEls[state.activeIndex].scrollIntoView({ block: 'center' }); } catch (_) {}
       }
     }
+  }
+
+  function openQualityModal() {
+    sendPlayerCmd({ action: 'getQuality' });
+    const rawLevels =
+      state.qualityLevels && state.qualityLevels.length > 0
+        ? state.qualityLevels
+        : ['hd1080', 'hd720', 'large', 'medium', 'small', 'auto'];
+    const levels = Array.from(new Set([...rawLevels, 'auto']));
+
+    state.modalOpen = true;
+    modalBackdropEl.innerHTML = `
+      <div class="ll-modal">
+        <div class="ll-modal-head">
+          <h3>选择视频画质</h3>
+          <button type="button" class="ll-btn-ghost" data-modal-close>✕</button>
+        </div>
+        <p class="ll-muted-sm">当前清晰度：<strong>${escapeHtml(QUALITY_LABELS[state.qualityCurrent] || state.qualityCurrent)}</strong>（若移动版播放器限制部分清晰度，也可直接打开播放器原生设置）</p>
+        <div class="ll-stack">
+          ${levels
+            .map(
+              (lv) =>
+                `<button type="button" class="ll-opt-btn${lv === state.qualityCurrent ? ' is-correct' : ''}" data-pick-q="${escapeHtml(lv)}">
+                  <span style="font-weight:700;">${escapeHtml(QUALITY_LABELS[lv] || lv)}</span>
+                  <span class="ll-muted-sm" style="margin-left:auto;">${lv === state.qualityCurrent ? '当前' : ''}</span>
+                </button>`
+            )
+            .join('')}
+          <button type="button" class="ll-btn-secondary" data-act="open-native-settings">⚙ 打开 YouTube 原生设置菜单</button>
+        </div>
+      </div>
+    `;
+    modalBackdropEl.classList.remove('ll-hidden');
+    modalBackdropEl.querySelectorAll('[data-modal-close]').forEach((b) => b.addEventListener('click', closeModal));
+    modalBackdropEl.querySelectorAll('[data-pick-q]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const q = b.dataset.pickQ;
+        state.qualityCurrent = q;
+        sendPlayerCmd({ action: 'setQuality', quality: q });
+        closeModal();
+        renderListenTab();
+        showToast(`已切换画质为 ${QUALITY_LABELS[q] || q}`, false);
+      });
+    });
+    modalBackdropEl.querySelector('[data-act="open-native-settings"]').addEventListener('click', () => {
+      closeModal();
+      sendPlayerCmd({ action: 'openNativeSettings' });
+    });
   }
 
   function openChangeVideoModal() {
