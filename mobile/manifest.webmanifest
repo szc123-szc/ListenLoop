@@ -1,0 +1,26 @@
+{
+  "name": "ListenLoop 英语精听复习",
+  "short_name": "ListenLoop",
+  "description": "ListenLoop 移动端纯前端离线 PWA：复用 FSRS-4.5 遗忘曲线与三阶段复习，支持与桌面端 JSON 双向无损同步",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090d16",
+  "theme_color": "#0b1120",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "../icons/icon128.png",
+      "sizes": "128x128",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

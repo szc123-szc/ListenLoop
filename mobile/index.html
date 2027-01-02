@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ListenLoop" />
+  <title>ListenLoop · 移动端离线 FSRS 复习</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="../icons/icon128.png" />
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="ll-bg-glow" aria-hidden="true"></div>
+
+  <div class="ll-shell">
+    <header class="ll-topbar">
+      <div class="ll-brand">
+        <img src="./icon.svg" alt="" class="ll-brand-icon" />
+        <div class="ll-brand-text">
+          <div class="ll-brand-row">
+            <h1 class="ll-brand-title">ListenLoop</h1>
+            <span class="ll-pill ll-pill-blue">FSRS 离线版</span>
+          </div>
+          <div class="ll-brand-sub" id="topbar-subtitle">纯前端离线复习 · 与桌面扩展 JSON 双向同步</div>
+        </div>
+      </div>
+      <div class="ll-topbar-actions">
+        <span class="ll-net-badge" id="net-status-badge" title="网络与离线缓存状态">离线就绪</span>
+        <button type="button" class="ll-btn-ghost ll-hidden" id="btn-install-pwa" title="安装到手机主屏幕">安装</button>
+      </div>
+    </header>
+
+    <main class="ll-main" id="main-content" aria-live="polite"></main>
+
+    <nav class="ll-tabbar" role="tablist" aria-label="主导航">
+      <button type="button" class="ll-tab is-active" data-tab="review" role="tab" aria-selected="true">
+        <span class="ll-tab-icon" aria-hidden="true">↻</span>
+        <span class="ll-tab-label">复习</span>
+        <span class="ll-tab-badge ll-hidden" id="badge-due">0</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="vocab" role="tab" aria-selected="false">
+        <span class="ll-tab-icon" aria-hidden="true">▤</span>
+        <span class="ll-tab-label">生词本</span>
+        <span class="ll-tab-badge ll-hidden" id="badge-vocab">0</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="sync" role="tab" aria-selected="false">
+        <span class="ll-tab-icon" aria-hidden="true">⇄</span>
+        <span class="ll-tab-label">同步</span>
+      </button>
+      <button type="button" class="ll-tab" data-tab="settings" role="tab" aria-selected="false">
+        <span class="ll-tab-icon" aria-hidden="true">⚙</span>
+        <span class="ll-tab-label">设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Global modal backdrop (add/edit vocab or paste JSON) -->
+  <div class="ll-modal-backdrop ll-hidden" id="modal-backdrop"></div>
+
+  <!-- Global toast -->
+  <div class="ll-toast ll-hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Hidden file input for JSON import -->
+  <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
+
+  <!-- Reuse exact desktop core modules -->
+  <script src="./shim.js"></script>
+  <script src="../src/subtitle-parser.js"></script>
+  <script src="../src/dict-service.js"></script>
+  <script src="../src/fsrs.js"></script>
+  <script src="../src/vocab-store.js"></script>
+  <script src="../src/review-engine.js"></script>
+  <script src="../src/ai-service.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

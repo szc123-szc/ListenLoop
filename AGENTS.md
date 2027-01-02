@@ -3,7 +3,7 @@
 > **最后更新时间**：2027-01-02
 > **项目根目录**：`ListenLoop/`（项目根目录）
 > **当前扩展版本**：`0.7.0`（Manifest V3）
-> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI、337 不规则动词还原与短语库扩容（17,047 条）、显示模式重构、`B` 键实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析、`S` 键全局解耦、Phase 5（纯离线 FSRS-4.5 + 4 档评分 + JSON 导入合并）、Phase 6（双语字幕 + 原生 ⚙️ 菜单自动捕获）以及 Phase 7（可选 BYOK 大模型 API 增强：MV3 透明代理 + 9 家预设含 Google Gemini + 一键拉取模型列表 + AI 语块拆解 + 可选按句 AI 精译 + 复习 AI 新语境挖空 + 造句三维批改）均已完成编码、自动化回归与 Edge 实机验收。**
+> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI、337 不规则动词还原与短语库扩容（17,047 条）、显示模式重构、`B` 键实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析、`S` 键全局解耦、Phase 5（纯离线 FSRS-4.5 + 4 档评分 + JSON 导入合并）、Phase 6（双语字幕 + 原生 ⚙️ 菜单自动捕获）、Phase 7（可选 BYOK 大模型 API 增强 + 一键拉取模型 + Gemini 网页免 API 自动填充）均已完成实机验收并推送；Phase 8（`mobile/` 移动端纯前端离线 PWA 复习网页：复用 FSRS-4.5 与 3.5 万离线词库 + Service Worker 离线缓存 + Web Speech 发音 + 双向 JSON 智能合并）已完成编码与 6/6 手机视口（390×844）Edge 自动化 E2E 验证，待真机/本地预览验收。**
 
 ---
 
@@ -41,6 +41,15 @@ ListenLoop/
 │   ├── icon16.png            # (409 B)
 │   ├── icon48.png            # (942 B)
 │   └── icon128.png           # (2,147 B)
+├── index.html                # GitHub Pages 根入口，自动跳转 ./mobile/ 移动端 PWA (582 B)
+├── mobile/
+│   ├── index.html            # 移动端纯前端离线 PWA 单页壳（底部 4 Tab：复习 / 生词本 / 同步 / 设置） (3,607 B)
+│   ├── manifest.webmanifest  # PWA 安装清单（standalone 全屏、主题色、SVG + PNG 图标） (690 B)
+│   ├── icon.svg              # 移动端高清矢量应用图标 (1,207 B)
+│   ├── shim.js               # localStorage 版 chrome.storage/runtime 垫片 + 可选浏览器直连 AI fetch，零修改复用 ../src/* 与 ../data/* (6,863 B)
+│   ├── sw.js                 # Service Worker 离线缓存（预缓存外壳与核心算法 + Cache-First 懒缓存 3.5 万词库） (2,610 B)
+│   ├── app.css               # 移动端深色液态玻璃触控样式表（安全区适配、≥44px 触控按钮、零横向溢出） (20,989 B)
+│   └── app.js                # 移动端 FSRS 三阶段复习、生词检索/离线加词、JSON 文件与粘贴智能合并、TTS 朗读与可选 AI 设置 (73,803 B)
 └── src/
     ├── background.js         # MV3 Service Worker：仅响应 YTLH_AI_REQUEST 的本地透明 CORS 代理（支持 GET/POST，仅放行 https:// 与本机 localhost/127.0.0.1，带超时控制） (4,351 B)
     ├── page-bridge.js        # MAIN world (document_start)：hook fetch/XHR 直接拦截 /api/timedtext 响应体（英/中文）、纯原生 CC 与 ⚙️ 菜单自动捕获中文、广告/videoId 监听 (48,288 B)
@@ -272,10 +281,14 @@ ListenLoop/
 - **可选按句 AI 精译**：启用 AI 后字幕卡片右侧出现 `AI 译` 按钮，点击不跳转进度，结合前后句上下文在句末渲染 `[AI 译]` 与语气点拨，支持折叠、同会话缓存及盲听模式 `V` 同步遮挡。
 - **复习 AI 新语境挖空 & 三维批改**：第 2 步可点「✨ AI 新语境」生成全新场景例句挖空（提交后展示新例句译文，支持「换一句」与「回原句」）；第 3 步可点「✨ AI 三维批改」查看用法/语法/地道度 3 维得分卡、地道润色版（「填入造句框」一键替换）与参考 FSRS 评分。
 
+### 7.11 Phase 8：移动端纯前端离线 PWA 复习网页验收（6/6 手机视口 390×844 Edge E2E 通过，待真机/浏览器预览验收）
+- **零重复复用与离线缓存**：通过 `mobile/shim.js` 100% 复用桌面端 `fsrs.js`、`vocab-store.js`、`review-engine.js`、`dict-service.js`、`ai-service.js` 与 `data/*.json`；`mobile/sw.js` 成功注册，预缓存核心壳并对词库懒缓存，390×844 手机视口零横向溢出。
+- **完整移动端闭环**：空生词本支持一键加载 5 条示例词体验；三阶段 FSRS 复习（选择题 4 选项 + 语境挖空 + 造句与 4 档评分 + Web Speech 发音）落盘 `localStorage`；生词本手动加词自动调用 18,777 离线词库填中文释义；「同步」页支持 JSON 文件导入、粘贴 JSON 文本智能合并与导出 JSON/Excel CSV，刷新页面后进度与数据 100% 保留。
+
 ---
 
 ## 8. 后续迭代待办
 - [x] ~~Phase 5：接入开源 FSRS 遗忘曲线算法 + 4 档评分 + JSON 导入合并~~（已完成，`v0.5.0`）
 - [x] ~~Phase 6：双语字幕（原生中文轨 / 自动翻译 + 原生菜单自动捕获 + 悬停防依赖）~~（已完成，`v0.6.0`）
 - [x] ~~Phase 7：接入大模型 API（BYOK 自填 Key）：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句、可选按句 AI 精译 + 一键拉取模型~~（已完成实机验收，`v0.7.0`）
-- [ ] Phase 8：移动端纯前端 PWA 复习网页（JSON 导入/导出同步生词，复用 FSRS 引擎），后续再考虑安卓 App
+- [x] ~~Phase 8：移动端纯前端离线 PWA 复习网页（JSON 双向导入/导出同步，复用 FSRS-4.5 与离线词库）~~（已完成编码与 6/6 Edge E2E 自动化验证，待真机/Pages 验收）
