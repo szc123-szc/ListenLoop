@@ -1538,7 +1538,7 @@
 .ytlh-detect-drawer {
   display: flex;
   flex-direction: column;
-  max-height: 240px;
+  max-height: 320px;
   background: rgba(12, 16, 26, 0.56);
   border-top: 1px solid rgba(10, 132, 255, 0.34);
   flex-shrink: 0;
@@ -1582,14 +1582,19 @@
   flex-shrink: 0;
 }
 
-.ytlh-detect-list {
+.ytlh-detect-scroll-wrap {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.ytlh-detect-list {
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .ytlh-detect-item {
@@ -1822,4 +1827,640 @@
   background: #0A84FF;
   box-shadow: 0 0 8px rgba(10, 132, 255, 0.9);
   pointer-events: none;
+}
+
+/* =========================================================================
+   Phase 7: Optional BYOK LLM AI Enhancement Styles (Zero backdrop-filter inside scroll areas)
+   ========================================================================= */
+
+/* Header AI settings trigger button */
+.ytlh-ai-header-btn {
+  width: auto;
+  min-width: 30px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  position: relative;
+}
+
+.ytlh-ai-header-btn.is-ai-active {
+  background: rgba(10, 132, 255, 0.22);
+  border-color: rgba(10, 132, 255, 0.62);
+  color: #b8dcff;
+}
+
+.ytlh-ai-header-btn.is-ai-active::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #30D158;
+  box-shadow: 0 0 6px rgba(48, 209, 88, 0.9);
+}
+
+/* AI Settings Modal */
+.ytlh-ai-modal {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.ytlh-ai-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ytlh-ai-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ytlh-ai-pill.is-on {
+  background: rgba(48, 209, 88, 0.2);
+  border-color: rgba(48, 209, 88, 0.58);
+  color: #9ff5b6;
+}
+
+.ytlh-ai-switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+}
+
+.ytlh-ai-checkbox {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: #0A84FF;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ytlh-ai-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ytlh-ai-switch-text strong {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ytlh-ai-switch-text span {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.ytlh-ai-privacy {
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(10, 132, 255, 0.1);
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(214, 234, 255, 0.9);
+}
+
+.ytlh-ai-privacy code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.26);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.ytlh-select {
+  appearance: auto;
+  background-color: rgba(18, 22, 34, 0.92);
+  color: rgba(255, 255, 255, 0.94);
+  cursor: pointer;
+}
+
+.ytlh-select option {
+  background-color: #161a26;
+  color: #ffffff;
+}
+
+.ytlh-ai-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ytlh-ai-key-row .ytlh-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ytlh-ai-eye-btn {
+  padding: 7px 11px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.ytlh-ai-features-tip {
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ytlh-ai-features-tip strong {
+  color: rgba(255, 255, 255, 0.88);
+  font-weight: 600;
+}
+
+.ytlh-ai-test-result {
+  padding: 8px 11px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.ytlh-ai-test-result.is-info {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ytlh-ai-test-result.is-ok {
+  background: rgba(48, 209, 88, 0.16);
+  border: 1px solid rgba(48, 209, 88, 0.45);
+  color: #a6f7bc;
+}
+
+.ytlh-ai-test-result.is-err {
+  background: rgba(255, 69, 58, 0.16);
+  border: 1px solid rgba(255, 69, 58, 0.46);
+  color: #ffb4ae;
+}
+
+.ytlh-ai-modal-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ytlh-ai-footer-left,
+.ytlh-ai-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ytlh-ai-clear-btn {
+  color: rgba(255, 180, 174, 0.9);
+}
+
+/* Subtitle card per-sentence AI translate button & output */
+.ytlh-item-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ytlh-ai-inline-btn {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  border: 1px solid rgba(10, 132, 255, 0.34);
+  background: rgba(10, 132, 255, 0.12);
+  color: #9dd0ff;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-ai-inline-btn:hover {
+  background: rgba(10, 132, 255, 0.26);
+  border-color: rgba(10, 132, 255, 0.68);
+  color: #ffffff;
+}
+
+.ytlh-ai-inline-btn.is-active {
+  background: rgba(10, 132, 255, 0.32);
+  border-color: rgba(10, 132, 255, 0.72);
+  color: #ffffff;
+}
+
+.ytlh-ai-inline-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ytlh-item-ai-zh {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(10, 132, 255, 0.1);
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(235, 245, 255, 0.94);
+}
+
+.ytlh-item-ai-zh.is-error {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: rgba(255, 69, 58, 0.12);
+  border-color: rgba(255, 69, 58, 0.38);
+  color: #ffb4ae;
+  font-size: 11.5px;
+}
+
+.ytlh-ai-zh-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ytlh-ai-zh-loading {
+  color: rgba(180, 218, 255, 0.84);
+  font-size: 12px;
+}
+
+.ytlh-ai-zh-nuance {
+  font-size: 11px;
+  color: rgba(173, 216, 255, 0.82);
+  line-height: 1.45;
+}
+
+.ytlh-ai-retry-link {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 180, 174, 0.45);
+  background: rgba(255, 69, 58, 0.18);
+  color: #ffd3cf;
+  font-family: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.ytlh-list.is-blind .ytlh-item-ai-zh {
+  opacity: 0.12;
+  filter: blur(7px);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Shared compact AI badge & action pills */
+.ytlh-ai-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.24);
+  border: 1px solid rgba(10, 132, 255, 0.52);
+  color: #b5dbff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.ytlh-ai-action-btn {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-ai-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+.ytlh-ai-action-btn.is-primary {
+  background: rgba(10, 132, 255, 0.22);
+  border-color: rgba(10, 132, 255, 0.58);
+  color: #cde6ff;
+}
+
+.ytlh-ai-action-btn.is-primary:hover:not(:disabled) {
+  background: rgba(10, 132, 255, 0.36);
+  border-color: rgba(10, 132, 255, 0.82);
+  color: #ffffff;
+}
+
+.ytlh-ai-action-btn:disabled {
+  opacity: 0.58;
+  cursor: wait;
+}
+
+.ytlh-ai-save-btn {
+  padding: 2px 9px;
+  border-radius: 9999px;
+  border: 1px solid rgba(10, 132, 255, 0.52);
+  background: rgba(10, 132, 255, 0.18);
+  color: #b7dcff;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.ytlh-ai-save-btn:hover {
+  background: rgba(10, 132, 255, 0.34);
+  color: #ffffff;
+}
+
+.ytlh-ai-save-btn.is-saved {
+  border-color: rgba(48, 209, 88, 0.45);
+  background: rgba(48, 209, 88, 0.16);
+  color: #9ff5b6;
+}
+
+/* AI Chunk Breakdown Section inside Phrase Detect */
+.ytlh-ai-chunk-section {
+  margin: 4px 10px 10px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: rgba(10, 132, 255, 0.08);
+  border: 1px solid rgba(10, 132, 255, 0.26);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ytlh-ai-chunk-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-ai-chunk-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b8dcff;
+}
+
+.ytlh-ai-chunk-hint {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ytlh-ai-chunk-err {
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 69, 58, 0.14);
+  border: 1px solid rgba(255, 69, 58, 0.4);
+  color: #ffb4ae;
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.ytlh-ai-chunk-trans {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.9);
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ytlh-ai-chunk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ytlh-ai-chunk-card {
+  padding: 8px 9px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ytlh-ai-chunk-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-ai-chunk-phrase-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ytlh-ai-chunk-phrase {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.ytlh-ai-chunk-meaning {
+  font-size: 11.5px;
+  color: #8cc4ff;
+  line-height: 1.4;
+}
+
+.ytlh-ai-chunk-note {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.64);
+  line-height: 1.45;
+}
+
+.ytlh-ai-chunk-grammar {
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(255, 224, 166, 0.9);
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(255, 159, 10, 0.1);
+  border: 1px solid rgba(255, 159, 10, 0.25);
+}
+
+/* Review Stage 2 AI New-Context Cloze Bar */
+.ytlh-review-cloze-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ytlh-review-cloze-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ytlh-review-source-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ytlh-ai-cloze-trans {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(10, 132, 255, 0.1);
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  font-size: 12px;
+  line-height: 1.48;
+  color: rgba(232, 244, 255, 0.92);
+}
+
+/* Review Stage 3 AI 3D Grading Card */
+.ytlh-ai-grade-card {
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: rgba(10, 132, 255, 0.09);
+  border: 1px solid rgba(10, 132, 255, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ytlh-ai-grade-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ytlh-ai-grade-score {
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: rgba(10, 132, 255, 0.28);
+  border: 1px solid rgba(10, 132, 255, 0.62);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ytlh-ai-grade-verdict {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  flex: 1;
+  min-width: 140px;
+}
+
+.ytlh-ai-grade-dims {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ytlh-ai-dim-box {
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ytlh-ai-dim-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ytlh-ai-dim-score {
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.ytlh-ai-dim-score.is-high {
+  color: #7df29f;
+}
+
+.ytlh-ai-dim-score.is-mid {
+  color: #ffd37a;
+}
+
+.ytlh-ai-dim-score.is-low {
+  color: #ff9c94;
+}
+
+.ytlh-ai-dim-comment {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.84);
+  word-break: break-word;
+}
+
+.ytlh-ai-grade-polish {
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(48, 209, 88, 0.1);
+  border: 1px solid rgba(48, 209, 88, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ytlh-ai-grade-polish-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ytlh-ai-grade-polish-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #d7ffe1;
+  user-select: text;
 }

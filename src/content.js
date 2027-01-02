@@ -69,6 +69,7 @@
   const FSRS = window.YTListeningFSRS || null;
   const VocabStore = window.YTListeningVocabStore;
   const Review = window.YTListeningReview;
+  const AI = window.YTListeningAI || null;
   const LiquidGlass = window.YTListeningLiquidGlass || null;
 
   if (!Parser || !Dict || !VocabStore || !Review) {
@@ -176,7 +177,14 @@
 
     // Stage 4: Pure-offline 3-stage review mode
     dailyReview: Review.createEmptyDaily(),
-    reviewSession: null
+    reviewSession: null,
+
+    // Phase 7: Optional BYOK LLM AI Enhancement (disabled by default; zero requests when off)
+    aiConfig: AI ? AI.getDefaultConfig() : { enabled: false, presetId: 'deepseek', baseUrl: '', apiKey: '', model: '', temperature: 0.3 },
+    aiConfigLoaded: false,
+    aiSettingsOpen: false,
+    aiSentenceTranslations: new Map(), // sentenceIndex -> { loading, translation, nuance, error, collapsed }
+    aiChunkSeq: 0
   };
 
   // --- DOM references inside Shadow DOM ---
@@ -448,6 +456,397 @@
     }
   }
 
+  function loadAiConfig() {
+    if (!AI) return;
+    AI.loadConfig().then((cfg) => {
+      state.aiConfig = cfg;
+      state.aiConfigLoaded = true;
+      updateAiHeaderButtons();
+      if (state.statusType === 'ready') {
+        renderSubtitlesView();
+      }
+      if (state.activeView === 'detect' && state.phraseDetect) {
+        renderPhraseDetectPanel();
+      }
+      if (state.activeView === 'review' && state.reviewSession) {
+        renderReviewView();
+      }
+    });
+  }
+
+  function isAiReady() {
+    return Boolean(AI && AI.isConfigUsable(state.aiConfig, true));
+  }
+
+  async function copyTextToClipboard(text) {
+    const str = String(text || '');
+    if (!str) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(str);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function sendPromptToGeminiWeb(promptText, label) {
+    if (!AI || !promptText) return;
+    const video = getVideoElement();
+    if (video && !video.paused) {
+      video.pause();
+    }
+    // Kick off clipboard copy in parallel so it never delays user activation before window.open
+    const copyPromise = copyTextToClipboard(promptText);
+    // Write one-shot pending prompt (60s TTL) for src/gemini-autofill.js on gemini.google.com
+    await new Promise((resolve) => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+          chrome.storage.local.set(
+            {
+              ytlh_pending_gemini_prompt: {
+                text: promptText,
+                label: String(label || ''),
+                createdAt: Date.now()
+              }
+            },
+            () => resolve()
+          );
+          return;
+        }
+      } catch (_) {}
+      resolve();
+    });
+    const webUrl = AI.GEMINI_WEB_URL || 'https://gemini.google.com/app';
+    let openedWin = null;
+    try {
+      openedWin = window.open(webUrl, '_blank', 'noopener');
+    } catch (_) {}
+    const copied = await copyPromise;
+    if (!openedWin) {
+      showToast(
+        copied
+          ? `浏览器拦截了新标签页；已复制「${label}」提示词，可手动打开 gemini.google.com 粘贴`
+          : '浏览器拦截了新标签页，请允许弹窗后重试',
+        true
+      );
+      return;
+    }
+    if (copied) {
+      showToast(`已打开 Gemini 并自动填入「${label}」提示词（同时已复制到剪贴板兜底）`, false);
+    } else {
+      showToast(`已打开 Gemini，将自动填入「${label}」提示词`, false);
+    }
+  }
+
+  function updateAiHeaderButtons() {
+    if (!shadowRoot) return;
+    const ready = isAiReady();
+    const btns = shadowRoot.querySelectorAll('[data-role="ai-settings-btn"]');
+    for (let i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-ai-active', ready);
+      btns[i].title = ready
+        ? `AI 增强已启用（${state.aiConfig.model}）· 点击管理配置`
+        : 'AI 增强未开启（默认纯离线）· 点击配置 BYOK 大模型 API';
+    }
+  }
+
+  function closeAiSettingsModal() {
+    if (!state.aiSettingsOpen) return;
+    state.aiSettingsOpen = false;
+    destroyModalGlass();
+    if (cardBackdropEl) {
+      cardBackdropEl.classList.add('ytlh-hidden');
+      cardBackdropEl.innerHTML = '';
+    }
+  }
+
+  function openAiSettingsModal() {
+    if (!cardBackdropEl || !AI) return;
+    if (state.collectCard) {
+      closeCollectCard(false);
+    }
+    state.aiSettingsOpen = true;
+
+    const cfg = AI.normalizeConfig(state.aiConfig);
+    const presetOptionsHtml = AI.PRESETS.map(
+      (p) =>
+        `<option value="${escapeHtml(p.id)}"${p.id === cfg.presetId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`
+    ).join('');
+    const currentPreset = AI.getPresetById(cfg.presetId);
+
+    cardBackdropEl.innerHTML = `
+      <div class="ytlh-card ytlh-ai-modal" role="dialog" aria-label="AI 增强设置">
+        <div class="ytlh-card-header">
+          <div class="ytlh-ai-modal-title-wrap">
+            <h3 class="ytlh-card-title">AI 增强设置（BYOK）</h3>
+            <span class="ytlh-ai-pill ${cfg.enabled && AI.isConfigUsable(cfg, true) ? 'is-on' : ''}" data-role="ai-modal-status">
+              ${cfg.enabled && AI.isConfigUsable(cfg, true) ? '已就绪' : '纯离线'}
+            </span>
+          </div>
+          <button type="button" class="ytlh-icon-btn" data-role="ai-close" title="关闭 (Esc)">✕</button>
+        </div>
+
+        <label class="ytlh-ai-switch-row">
+          <input type="checkbox" class="ytlh-ai-checkbox" data-role="ai-enabled" ${cfg.enabled ? 'checked' : ''} />
+          <span class="ytlh-ai-switch-text">
+            <strong>启用可选大模型 AI 增强</strong>
+            <span>关闭时 100% 纯离线运行，不发出任何外部请求</span>
+          </span>
+        </label>
+
+        <div class="ytlh-ai-privacy">
+          API Key 仅保存在本机浏览器 <code>chrome.storage.local</code>，请求直接发往下方接口地址，不经过任何第三方中转。
+        </div>
+
+        <div class="ytlh-field">
+          <label class="ytlh-field-label">快捷服务商预设（兼容 OpenAI Chat Completions 协议）</label>
+          <select class="ytlh-input ytlh-select" data-role="ai-preset">${presetOptionsHtml}</select>
+          <div class="ytlh-card-hint" data-role="ai-preset-note">${escapeHtml(currentPreset.note || '')}</div>
+        </div>
+
+        <div class="ytlh-field">
+          <label class="ytlh-field-label">API Base URL</label>
+          <input type="text" class="ytlh-input" data-role="ai-base-url" value="${escapeHtml(cfg.baseUrl)}" placeholder="例如 https://api.deepseek.com/v1 或 http://localhost:11434/v1" spellcheck="false" />
+        </div>
+
+        <div class="ytlh-field">
+          <label class="ytlh-field-label">API Key（本机 Ollama 可留空）</label>
+          <div class="ytlh-ai-key-row">
+            <input type="password" class="ytlh-input" data-role="ai-api-key" value="${escapeHtml(cfg.apiKey)}" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+            <button type="button" class="ytlh-secondary-btn ytlh-ai-eye-btn" data-role="ai-toggle-key" title="显示或隐藏 API Key">显示</button>
+          </div>
+        </div>
+
+        <div class="ytlh-field">
+          <label class="ytlh-field-label">模型名称（Model）</label>
+          <div class="ytlh-ai-key-row">
+            <input type="text" class="ytlh-input" data-role="ai-model" value="${escapeHtml(cfg.model)}" placeholder="例如 gemini-2.5-flash / deepseek-chat" spellcheck="false" />
+            <button type="button" class="ytlh-secondary-btn ytlh-ai-eye-btn" data-role="ai-fetch-models" title="从当前接口实时拉取该 Key 可用的模型列表">拉取模型</button>
+          </div>
+          <select class="ytlh-input ytlh-select ytlh-hidden" data-role="ai-model-picker" style="margin-top:6px;"></select>
+        </div>
+
+        <div class="ytlh-ai-features-tip">
+          启用后可用：<strong>B 键 AI 语块拆解</strong> · <strong>按句 AI 精译</strong> · <strong>复习 AI 新语境挖空</strong> · <strong>造句三维批改</strong>
+        </div>
+
+        <div class="ytlh-ai-test-result ytlh-hidden" data-role="ai-test-result"></div>
+
+        <div class="ytlh-card-footer ytlh-ai-modal-footer">
+          <div class="ytlh-ai-footer-left">
+            <button type="button" class="ytlh-secondary-btn" data-role="ai-test-btn">测试连接</button>
+            <button type="button" class="ytlh-secondary-btn ytlh-ai-clear-btn" data-role="ai-clear-key" title="清空已保存的 API Key">清空 Key</button>
+          </div>
+          <div class="ytlh-ai-footer-right">
+            <button type="button" class="ytlh-secondary-btn" data-role="ai-cancel">取消</button>
+            <button type="button" class="ytlh-primary-btn" data-role="ai-save">保存设置</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    cardBackdropEl.classList.remove('ytlh-hidden');
+    attachModalGlass(cardBackdropEl.querySelector('.ytlh-card'));
+
+    const enabledEl = cardBackdropEl.querySelector('[data-role="ai-enabled"]');
+    const presetEl = cardBackdropEl.querySelector('[data-role="ai-preset"]');
+    const presetNoteEl = cardBackdropEl.querySelector('[data-role="ai-preset-note"]');
+    const baseUrlEl = cardBackdropEl.querySelector('[data-role="ai-base-url"]');
+    const apiKeyEl = cardBackdropEl.querySelector('[data-role="ai-api-key"]');
+    const toggleKeyBtn = cardBackdropEl.querySelector('[data-role="ai-toggle-key"]');
+    const modelEl = cardBackdropEl.querySelector('[data-role="ai-model"]');
+    const fetchModelsBtn = cardBackdropEl.querySelector('[data-role="ai-fetch-models"]');
+    const modelPickerEl = cardBackdropEl.querySelector('[data-role="ai-model-picker"]');
+    const statusPillEl = cardBackdropEl.querySelector('[data-role="ai-modal-status"]');
+    const testResultEl = cardBackdropEl.querySelector('[data-role="ai-test-result"]');
+    const testBtn = cardBackdropEl.querySelector('[data-role="ai-test-btn"]');
+    const clearKeyBtn = cardBackdropEl.querySelector('[data-role="ai-clear-key"]');
+    const saveBtn = cardBackdropEl.querySelector('[data-role="ai-save"]');
+
+    function readDraftConfig() {
+      return AI.normalizeConfig({
+        enabled: enabledEl.checked,
+        presetId: presetEl.value,
+        baseUrl: baseUrlEl.value.trim(),
+        apiKey: apiKeyEl.value.trim(),
+        model: modelEl.value.trim(),
+        temperature: state.aiConfig.temperature
+      });
+    }
+
+    function refreshDraftStatus() {
+      const draft = readDraftConfig();
+      const ready = AI.isConfigUsable(draft, true);
+      statusPillEl.textContent = ready ? '已就绪' : draft.enabled ? '待完善' : '纯离线';
+      statusPillEl.classList.toggle('is-on', ready);
+    }
+
+    function showTestFeedback(text, type) {
+      testResultEl.textContent = text;
+      testResultEl.className = `ytlh-ai-test-result is-${type}`;
+    }
+
+    presetEl.addEventListener('change', () => {
+      const p = AI.getPresetById(presetEl.value);
+      if (p && p.id !== 'custom') {
+        baseUrlEl.value = p.baseUrl;
+        modelEl.value = p.model;
+      }
+      presetNoteEl.textContent = p?.note || '';
+      refreshDraftStatus();
+    });
+
+    enabledEl.addEventListener('change', refreshDraftStatus);
+    baseUrlEl.addEventListener('input', refreshDraftStatus);
+    apiKeyEl.addEventListener('input', refreshDraftStatus);
+    modelEl.addEventListener('input', refreshDraftStatus);
+
+    toggleKeyBtn.addEventListener('click', () => {
+      const isPassword = apiKeyEl.type === 'password';
+      apiKeyEl.type = isPassword ? 'text' : 'password';
+      toggleKeyBtn.textContent = isPassword ? '隐藏' : '显示';
+    });
+
+    if (fetchModelsBtn && modelPickerEl) {
+      fetchModelsBtn.addEventListener('click', async () => {
+        const draft = readDraftConfig();
+        fetchModelsBtn.disabled = true;
+        fetchModelsBtn.textContent = '拉取中...';
+        showTestFeedback('正在查询当前接口可用模型列表...', 'info');
+        try {
+          const models = await AI.listModels(draft);
+          if (!state.aiSettingsOpen) return;
+          modelPickerEl.innerHTML =
+            `<option value="">— 选择拉取到的可用模型（共 ${models.length} 个）—</option>` +
+            models
+              .map(
+                (m) =>
+                  `<option value="${escapeHtml(m)}"${m === modelEl.value.trim() ? ' selected' : ''}>${escapeHtml(m)}</option>`
+              )
+              .join('');
+          modelPickerEl.classList.remove('ytlh-hidden');
+          // If current model is not in returned list, pre-select the top recommended chat model
+          if (!models.includes(modelEl.value.trim()) && models[0]) {
+            modelEl.value = models[0];
+            modelPickerEl.value = models[0];
+            refreshDraftStatus();
+          }
+          showTestFeedback(`已拉取 ${models.length} 个可用模型，可在下拉框自由切换并点击「测试连接」。`, 'ok');
+        } catch (err) {
+          if (!state.aiSettingsOpen) return;
+          showTestFeedback(err?.message || '拉取模型列表失败，请检查 Base URL 或 API Key。', 'err');
+        } finally {
+          if (state.aiSettingsOpen) {
+            fetchModelsBtn.disabled = false;
+            fetchModelsBtn.textContent = '拉取模型';
+          }
+        }
+      });
+
+      modelPickerEl.addEventListener('change', () => {
+        if (modelPickerEl.value) {
+          modelEl.value = modelPickerEl.value;
+          refreshDraftStatus();
+        }
+      });
+    }
+
+    clearKeyBtn.addEventListener('click', () => {
+      apiKeyEl.value = '';
+      apiKeyEl.type = 'password';
+      toggleKeyBtn.textContent = '显示';
+      refreshDraftStatus();
+      showTestFeedback('已清空输入框中的 API Key，点击「保存设置」生效。', 'info');
+    });
+
+    testBtn.addEventListener('click', async () => {
+      const draft = readDraftConfig();
+      const missing = AI.getConfigMissingReason(draft, false);
+      if (missing) {
+        showTestFeedback(missing, 'err');
+        return;
+      }
+      testBtn.disabled = true;
+      testBtn.textContent = '测试中...';
+      showTestFeedback('正在直连测试接口连通性...', 'info');
+      try {
+        const res = await AI.testConnection(draft);
+        if (!state.aiSettingsOpen) return;
+        showTestFeedback(
+          `连接成功！模型 ${res.model} 响应「${res.reply}」（耗时 ${res.latencyMs}ms）`,
+          'ok'
+        );
+      } catch (err) {
+        if (!state.aiSettingsOpen) return;
+        showTestFeedback(err?.message || '连接失败，请检查配置。', 'err');
+      } finally {
+        if (state.aiSettingsOpen) {
+          testBtn.disabled = false;
+          testBtn.textContent = '测试连接';
+        }
+      }
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      const draft = readDraftConfig();
+      if (draft.enabled) {
+        const missing = AI.getConfigMissingReason(draft, true);
+        if (missing) {
+          showTestFeedback(missing, 'err');
+          return;
+        }
+      }
+      const saved = await AI.saveConfig(draft);
+      state.aiConfig = draft;
+      AI.clearSessionCaches();
+      updateAiHeaderButtons();
+      closeAiSettingsModal();
+      if (state.statusType === 'ready') {
+        renderSubtitlesView();
+      }
+      if (state.activeView === 'detect' && state.phraseDetect) {
+        renderPhraseDetectPanel();
+      }
+      if (state.activeView === 'review' && state.reviewSession) {
+        renderReviewView();
+      }
+      if (!saved) {
+        showToast('AI 配置已在当前页面生效（本地存储写入受限）', true);
+      } else if (AI.isConfigUsable(draft, true)) {
+        showToast(`AI 增强已启用（${draft.model}）`, false);
+      } else {
+        showToast('已切换回 100% 纯离线模式', false);
+      }
+    });
+
+    cardBackdropEl.querySelector('[data-role="ai-close"]').addEventListener('click', closeAiSettingsModal);
+    cardBackdropEl.querySelector('[data-role="ai-cancel"]').addEventListener('click', closeAiSettingsModal);
+
+    const modalInputs = cardBackdropEl.querySelectorAll('input, select');
+    for (let i = 0; i < modalInputs.length; i++) {
+      modalInputs[i].addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAiSettingsModal();
+        }
+      });
+    }
+  }
+
   // --- Persisted layout positions (drag & width ONLY; visibility is NEVER persisted) ---
   function loadBilingualMode() {
     try {
@@ -643,6 +1042,8 @@
       refreshSavedWordMarks();
       if (state.activeView === 'vocab') {
         renderVocabView();
+      } else if (state.activeView === 'detect' && state.phraseDetect) {
+        renderPhraseDetectPanel();
       }
       if (state.activeView === 'review' && !state.reviewSession) {
         await initReviewSessionIfNeeded(false);
@@ -1406,6 +1807,7 @@
           <div class="ytlh-meta" data-role="win-meta">点单词或划短语收藏 · Tab 循环切模块</div>
         </div>
         <div class="ytlh-header-actions">
+          <button type="button" class="ytlh-icon-btn ytlh-ai-header-btn" data-role="ai-settings-btn" title="AI 增强设置（可选 BYOK，默认关闭纯离线）">AI</button>
           <button type="button" class="ytlh-icon-btn" data-role="win-reload" title="重新加载字幕">↻</button>
           <button type="button" class="ytlh-icon-btn" data-role="win-minimize" title="最小化为悬浮小球 (H)">−</button>
         </div>
@@ -1479,6 +1881,7 @@
           <div class="ytlh-meta" data-role="fs-sub-meta">全屏悬浮模式 · Tab 切模块 · B 测短语</div>
         </div>
         <div class="ytlh-header-actions">
+          <button type="button" class="ytlh-icon-btn ytlh-ai-header-btn" data-role="ai-settings-btn" title="AI 增强设置（可选 BYOK）">AI</button>
           <button type="button" class="ytlh-icon-btn" data-role="fs-sub-reload" title="重新加载字幕">↻</button>
           <button type="button" class="ytlh-icon-btn" data-role="fs-minimize" title="最小化为悬浮小球 (H)">−</button>
         </div>
@@ -1517,6 +1920,7 @@
           </div>
         </div>
         <div class="ytlh-header-actions">
+          <button type="button" class="ytlh-icon-btn ytlh-ai-header-btn" data-role="ai-settings-btn" title="AI 增强设置（可选 BYOK）">AI</button>
           <button type="button" class="ytlh-icon-btn" data-role="fs-detect-rescan" title="重新检测当前句">↻</button>
           <button type="button" class="ytlh-icon-btn" data-role="fs-detect-close" title="关闭短语检测 (B / Esc)">✕</button>
         </div>
@@ -1585,6 +1989,7 @@
           <div class="ytlh-meta">1. 选择题认义 · 2. 语境挖空 · 3. 自主造句</div>
         </div>
         <div class="ytlh-header-actions">
+          <button type="button" class="ytlh-icon-btn ytlh-ai-header-btn" data-role="ai-settings-btn" title="AI 增强设置（可选 BYOK）">AI</button>
           <button type="button" class="ytlh-icon-btn" data-role="fs-minimize" title="最小化为悬浮小球 (H)">−</button>
         </div>
       </header>
@@ -1623,7 +2028,11 @@
     cardBackdropEl.dataset.role = 'card-backdrop';
     cardBackdropEl.addEventListener('click', (e) => {
       if (e.target === cardBackdropEl) {
-        closeCollectCard(true);
+        if (state.aiSettingsOpen) {
+          closeAiSettingsModal();
+        } else {
+          closeCollectCard(true);
+        }
       }
     });
 
@@ -1640,9 +2049,18 @@
     shadowRoot.appendChild(cardBackdropEl);
     shadowRoot.appendChild(toastEl);
 
+    const aiHeaderBtns = shadowRoot.querySelectorAll('[data-role="ai-settings-btn"]');
+    for (let i = 0; i < aiHeaderBtns.length; i++) {
+      aiHeaderBtns[i].addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        openAiSettingsModal();
+      });
+    }
+
     syncHostMountTarget();
     loadPanelLayout();
     loadBilingualMode();
+    loadAiConfig();
     loadVocabList();
     updateControlsUI();
   }
@@ -2019,6 +2437,7 @@
   function resetSubtitleState() {
     clearSubtitleTimers();
     closeCollectCard(false);
+    closeAiSettingsModal();
     clearPhraseDetectState();
     state.detectPausedVideo = false;
     state.subtitleRetryCount = 0;
@@ -2039,6 +2458,9 @@
     state.zhStatusMessage = '';
     state.zhSourceLabel = '';
     state.activeZhRequestId = '';
+    state.aiSentenceTranslations.clear();
+    state.aiChunkSeq += 1;
+    AI?.clearSessionCaches();
     itemElements = [];
     listEl = null;
     stopSyncLoop();
@@ -2487,11 +2909,31 @@
         const metaBar = document.createElement('div');
         metaBar.className = 'ytlh-item-meta';
         metaBar.title = '点击跳转到此句播放';
+        const aiReadyForRow = isAiReady();
+        const aiTransState = state.aiSentenceTranslations.get(i);
+        const aiBtnLabel = aiTransState?.loading
+          ? '译中...'
+          : aiTransState?.translation && !aiTransState.collapsed
+          ? '收起 AI 译'
+          : 'AI 译';
+        const aiBtnHtml = aiReadyForRow
+          ? `<button type="button" class="ytlh-ai-inline-btn${aiTransState?.translation && !aiTransState.collapsed ? ' is-active' : ''}" data-role="ai-translate-btn" title="用 AI 结合上下文精译这一句">${aiBtnLabel}</button>`
+          : '';
         metaBar.innerHTML = `
-          <span>#${i + 1}</span>
-          <span>▶ ${Parser.formatTimestamp(s.start)}</span>
+          <span class="ytlh-item-meta-left">
+            <span>#${i + 1}</span>
+            <span>▶ ${Parser.formatTimestamp(s.start)}</span>
+          </span>
+          ${aiBtnHtml}
         `;
         metaBar.addEventListener('click', (e) => {
+          const aiBtn = e.target.closest('[data-role="ai-translate-btn"]');
+          if (aiBtn) {
+            e.stopPropagation();
+            aiBtn.blur();
+            handleAiTranslateSentence(i);
+            return;
+          }
           e.stopPropagation();
           jumpToSentence(i);
         });
@@ -2565,6 +3007,10 @@
         if (state.zhTranslations[i]) {
           row.appendChild(createZhSubtitleElement(state.zhTranslations[i]));
         }
+        const aiZhNode = createAiZhSubtitleElement(i);
+        if (aiZhNode) {
+          row.appendChild(aiZhNode);
+        }
         itemElements.push(row);
         frag.appendChild(row);
       }
@@ -2633,15 +3079,151 @@
     }
   }
 
+  // --- Phase 7: Optional Per-Sentence Contextual AI Translation ---
+  function createAiZhSubtitleElement(sentenceIndex) {
+    const entry = state.aiSentenceTranslations.get(sentenceIndex);
+    if (!entry || entry.collapsed) return null;
+
+    const el = document.createElement('div');
+    el.className = 'ytlh-item-ai-zh';
+    el.dataset.role = 'ai-zh';
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+
+    if (entry.loading) {
+      el.innerHTML = `<span class="ytlh-ai-mini-badge">AI</span><span class="ytlh-ai-zh-loading">正在结合上下文精译...</span>`;
+      return el;
+    }
+
+    if (entry.error) {
+      el.classList.add('is-error');
+      el.innerHTML = `
+        <span class="ytlh-ai-mini-badge">AI</span>
+        <span class="ytlh-ai-zh-text">${escapeHtml(entry.error)}</span>
+        <button type="button" class="ytlh-ai-retry-link" data-role="ai-zh-retry">重试</button>
+      `;
+      const retryBtn = el.querySelector('[data-role="ai-zh-retry"]');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          handleAiTranslateSentence(sentenceIndex, true);
+        });
+      }
+      return el;
+    }
+
+    const nuanceHtml = entry.nuance
+      ? `<div class="ytlh-ai-zh-nuance">💡 ${escapeHtml(entry.nuance)}</div>`
+      : '';
+    el.innerHTML = `
+      <div class="ytlh-ai-zh-main">
+        <span class="ytlh-ai-mini-badge">AI 译</span>
+        <span class="ytlh-ai-zh-text">${escapeHtml(entry.translation)}</span>
+      </div>
+      ${nuanceHtml}
+    `;
+    return el;
+  }
+
+  function updateSentenceAiTranslationDom(sentenceIndex) {
+    const row = itemElements[sentenceIndex];
+    if (!row) return;
+
+    const entry = state.aiSentenceTranslations.get(sentenceIndex);
+    const btn = row.querySelector('[data-role="ai-translate-btn"]');
+    if (btn) {
+      const showing = Boolean(entry?.translation && !entry.collapsed);
+      btn.textContent = entry?.loading ? '译中...' : showing ? '收起 AI 译' : 'AI 译';
+      btn.classList.toggle('is-active', showing);
+      btn.disabled = Boolean(entry?.loading);
+    }
+
+    const oldNode = row.querySelector('[data-role="ai-zh"]');
+    if (oldNode) oldNode.remove();
+
+    const newNode = createAiZhSubtitleElement(sentenceIndex);
+    if (newNode) {
+      row.appendChild(newNode);
+    }
+  }
+
+  async function handleAiTranslateSentence(sentenceIndex, forceRefresh = false) {
+    const sentenceObj = state.sentences[sentenceIndex];
+    if (!sentenceObj || !AI) return;
+
+    if (!isAiReady()) {
+      showToast('请先配置并启用 AI 增强', true);
+      openAiSettingsModal();
+      return;
+    }
+
+    const existing = state.aiSentenceTranslations.get(sentenceIndex);
+    if (!forceRefresh && existing && existing.translation && !existing.loading) {
+      existing.collapsed = !existing.collapsed;
+      updateSentenceAiTranslationDom(sentenceIndex);
+      return;
+    }
+
+    const videoIdAtStart = state.videoId;
+    state.aiSentenceTranslations.set(sentenceIndex, {
+      loading: true,
+      translation: '',
+      nuance: '',
+      error: '',
+      collapsed: false
+    });
+    updateSentenceAiTranslationDom(sentenceIndex);
+
+    const prevText = sentenceIndex > 0 ? state.sentences[sentenceIndex - 1]?.text || '' : '';
+    const nextText =
+      sentenceIndex + 1 < state.sentences.length ? state.sentences[sentenceIndex + 1]?.text || '' : '';
+
+    try {
+      const res = await AI.translateSentence(sentenceObj.text, prevText, nextText, state.aiConfig, {
+        force: forceRefresh
+      });
+      if (state.videoId !== videoIdAtStart || state.sentences[sentenceIndex] !== sentenceObj) {
+        return;
+      }
+      state.aiSentenceTranslations.set(sentenceIndex, {
+        loading: false,
+        translation: res.translation,
+        nuance: res.nuance || '',
+        error: '',
+        collapsed: false
+      });
+      updateSentenceAiTranslationDom(sentenceIndex);
+    } catch (err) {
+      if (state.videoId !== videoIdAtStart || state.sentences[sentenceIndex] !== sentenceObj) {
+        return;
+      }
+      state.aiSentenceTranslations.set(sentenceIndex, {
+        loading: false,
+        translation: '',
+        nuance: '',
+        error: err?.message || 'AI 翻译失败',
+        collapsed: false
+      });
+      updateSentenceAiTranslationDom(sentenceIndex);
+    }
+  }
+
   // --- Stage 3: Vocab Collect Modal Card ---
-  function openCollectCard(rawTerm, sentenceObj) {
+  function openCollectCard(rawTerm, sentenceObj, prefillMeaning) {
     if (!cardBackdropEl) return;
+    if (state.aiSettingsOpen) {
+      closeAiSettingsModal();
+    }
 
     const initialTerm = String(rawTerm || '')
       .trim()
       .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
       .replace(/\s+/g, ' ');
     if (!initialTerm) return;
+
+    const cleanPrefillMeaning = String(prefillMeaning || '').trim();
 
     const video = ensureVideoListeners();
     const wasPlaying = Boolean(video && !video.paused);
@@ -2660,7 +3242,7 @@
       timestampSec,
       wasPlaying,
       lookupSeq: 0,
-      meaningManuallyEdited: false,
+      meaningManuallyEdited: Boolean(cleanPrefillMeaning),
       matchedLemma: '',
       matchedPhrase: ''
     };
@@ -2866,6 +3448,8 @@
       refreshSavedWordMarks();
       if (state.activeView === 'vocab') {
         renderVocabView();
+      } else if (state.activeView === 'detect' && state.phraseDetect) {
+        renderPhraseDetectPanel();
       }
       closeCollectCard(true);
       showToast(`已收藏「${result.item.term}」到生词本`, false);
@@ -2893,7 +3477,12 @@
     termInput.addEventListener('keydown', onInputKeyDown);
     meaningInput.addEventListener('keydown', onInputKeyDown);
 
-    runOfflineLookup(initialTerm, true);
+    if (cleanPrefillMeaning) {
+      meaningInput.value = cleanPrefillMeaning;
+      hintEl.textContent = '已自动填入 AI 语块语境释义（可按需修改）';
+    }
+
+    runOfflineLookup(initialTerm, !cleanPrefillMeaning);
     setTimeout(() => {
       meaningInput.focus();
     }, 20);
@@ -3225,6 +3814,7 @@
     sess.choiceData = null;
     sess.clozeData = null;
     sess.sentenceDraft = '';
+    sess.gradeData = null;
     renderReviewView();
 
     const mc = await Review.buildMultipleChoiceOptions(item, state.vocabList, Dict);
@@ -3249,7 +3839,14 @@
     const challenge = Review.createClozeChallenge(item.sentence, item.term, Dict);
     sess.step = 2;
     sess.clozeData = {
+      originalChallenge: challenge,
       challenge,
+      source: 'original',
+      aiTranslation: '',
+      aiHint: '',
+      aiLoading: false,
+      aiError: '',
+      aiSeq: 0,
       submitted: false,
       isCorrect: false,
       revealed: false,
@@ -3258,12 +3855,149 @@
     renderReviewView();
   }
 
+  async function generateAiClozeForCurrentReview() {
+    const sess = state.reviewSession;
+    const item = getCurrentReviewItem();
+    if (!sess || !item || sess.step !== 2 || !sess.clozeData || !AI) return;
+
+    if (!isAiReady()) {
+      showToast('请先配置并启用 AI 增强', true);
+      openAiSettingsModal();
+      return;
+    }
+
+    const clozeRef = sess.clozeData;
+    const mySeq = ++clozeRef.aiSeq;
+    clozeRef.aiLoading = true;
+    clozeRef.aiError = '';
+    renderReviewView();
+
+    try {
+      const aiRes = await AI.generateNewCloze(item.term, item.meaning, item.sentence, state.aiConfig);
+      if (state.reviewSession !== sess || sess.clozeData !== clozeRef || clozeRef.aiSeq !== mySeq) {
+        return;
+      }
+
+      let challenge = Review.createClozeChallenge(aiRes.sentence, aiRes.answer || item.term, Dict);
+      if (!challenge.blanked && aiRes.answer && aiRes.answer.toLowerCase() !== item.term.toLowerCase()) {
+        challenge = Review.createClozeChallenge(aiRes.sentence, item.term, Dict);
+      }
+      // Ensure both base term and surface answer are accepted
+      const normSet = new Set(challenge.expectedAnswers || []);
+      const addNorm = (s) => {
+        const v = String(s || '').replace(/[’‘]/g, "'").trim().replace(/\s+/g, ' ').toLowerCase();
+        if (v) normSet.add(v);
+      };
+      addNorm(item.term);
+      addNorm(aiRes.answer);
+      challenge.expectedAnswers = Array.from(normSet);
+      if (aiRes.answer && aiRes.answer.toLowerCase() !== item.term.toLowerCase()) {
+        challenge.displayAnswer = `${item.term}（本句为 ${aiRes.answer}）`;
+      }
+
+      clozeRef.challenge = challenge;
+      clozeRef.source = 'ai';
+      clozeRef.aiTranslation = aiRes.translation || '';
+      clozeRef.aiHint = aiRes.hint || '';
+      clozeRef.aiLoading = false;
+      clozeRef.aiError = '';
+      clozeRef.submitted = false;
+      clozeRef.isCorrect = false;
+      clozeRef.revealed = false;
+      clozeRef.userInput = '';
+      renderReviewView();
+    } catch (err) {
+      if (state.reviewSession !== sess || sess.clozeData !== clozeRef || clozeRef.aiSeq !== mySeq) {
+        return;
+      }
+      clozeRef.aiLoading = false;
+      clozeRef.aiError = err?.message || '生成新语境例句失败';
+      renderReviewView();
+    }
+  }
+
+  function restoreOriginalClozeForCurrentReview() {
+    const sess = state.reviewSession;
+    if (!sess || sess.step !== 2 || !sess.clozeData) return;
+    sess.clozeData.aiSeq += 1;
+    sess.clozeData.challenge = sess.clozeData.originalChallenge;
+    sess.clozeData.source = 'original';
+    sess.clozeData.aiTranslation = '';
+    sess.clozeData.aiHint = '';
+    sess.clozeData.aiLoading = false;
+    sess.clozeData.aiError = '';
+    sess.clozeData.submitted = false;
+    sess.clozeData.isCorrect = false;
+    sess.clozeData.revealed = false;
+    sess.clozeData.userInput = '';
+    renderReviewView();
+  }
+
   function enterSentenceStep() {
     const sess = state.reviewSession;
     if (!sess) return;
     sess.step = 3;
     sess.sentenceDraft = '';
+    sess.gradeData = {
+      loading: false,
+      result: null,
+      error: '',
+      gradedText: '',
+      seq: 0
+    };
     renderReviewView();
+  }
+
+  async function runAiGradeForCurrentReview() {
+    const sess = state.reviewSession;
+    const item = getCurrentReviewItem();
+    if (!sess || !item || sess.step !== 3 || !AI) return;
+
+    if (!isAiReady()) {
+      showToast('请先配置并启用 AI 增强', true);
+      openAiSettingsModal();
+      return;
+    }
+
+    const userSentence = String(sess.sentenceDraft || '').trim();
+    if (!userSentence) {
+      showToast('请先输入你造的英文句子再批改', true);
+      return;
+    }
+
+    if (!sess.gradeData) {
+      sess.gradeData = { loading: false, result: null, error: '', gradedText: '', seq: 0 };
+    }
+    const gradeRef = sess.gradeData;
+    const mySeq = ++gradeRef.seq;
+    gradeRef.loading = true;
+    gradeRef.error = '';
+    renderReviewView();
+
+    try {
+      const result = await AI.gradeUserSentence(
+        item.term,
+        item.meaning,
+        item.sentence,
+        userSentence,
+        state.aiConfig
+      );
+      if (state.reviewSession !== sess || sess.gradeData !== gradeRef || gradeRef.seq !== mySeq) {
+        return;
+      }
+      gradeRef.loading = false;
+      gradeRef.result = result;
+      gradeRef.gradedText = userSentence;
+      gradeRef.error = '';
+      renderReviewView();
+    } catch (err) {
+      if (state.reviewSession !== sess || sess.gradeData !== gradeRef || gradeRef.seq !== mySeq) {
+        return;
+      }
+      gradeRef.loading = false;
+      gradeRef.error = err?.message || 'AI 批改失败';
+      renderReviewView();
+    }
   }
 
   async function finishCurrentReviewItem(userSentence, ratingValue) {
@@ -3512,24 +4246,70 @@
     }
 
     if (sess.step === 2 && sess.clozeData) {
-      const { challenge, submitted, isCorrect, userInput } = sess.clozeData;
+      const {
+        challenge,
+        source,
+        aiTranslation,
+        aiHint,
+        aiLoading,
+        aiError,
+        submitted,
+        isCorrect,
+        userInput
+      } = sess.clozeData;
       const blankDisplay = submitted ? userInput || '（未填）' : '______';
       const blankCls = submitted ? (isCorrect ? 'is-correct' : 'is-wrong') : '';
+      const aiReady = isAiReady();
 
       const sentenceHtml = challenge.blanked
         ? `${escapeHtml(challenge.before)}<span class="ytlh-review-blank ${blankCls}">${escapeHtml(blankDisplay)}</span>${escapeHtml(challenge.after)}`
         : `${escapeHtml(challenge.before || '（无例句）')}`;
 
+      const sourceBadgeHtml =
+        source === 'ai'
+          ? `<span class="ytlh-ai-mini-badge">✨ AI 新语境</span>`
+          : `<span class="ytlh-review-source-tag">原视频例句</span>`;
+
+      const webGeminiClozeBtn = `<button type="button" class="ytlh-ai-action-btn" data-role="cloze-ask-gemini-web" title="免 API：复制迁移出题提示词并打开 Gemini 网页（可用 Google AI Pro）">📋 问 Gemini</button>`;
+      let aiClozeBtnsHtml = '';
+      if (AI) {
+        if (!aiReady) {
+          aiClozeBtnsHtml = `${webGeminiClozeBtn}<button type="button" class="ytlh-ai-action-btn" data-role="cloze-open-ai">⚙ 配 API</button>`;
+        } else if (aiLoading) {
+          aiClozeBtnsHtml = `${webGeminiClozeBtn}<button type="button" class="ytlh-ai-action-btn" disabled>✨ 生成中...</button>`;
+        } else if (source === 'ai') {
+          aiClozeBtnsHtml = `
+            ${webGeminiClozeBtn}
+            <button type="button" class="ytlh-ai-action-btn" data-role="cloze-restore-orig">回原句</button>
+            <button type="button" class="ytlh-ai-action-btn is-primary" data-role="cloze-gen-ai">↻ 换一句</button>
+          `;
+        } else {
+          aiClozeBtnsHtml = `${webGeminiClozeBtn}<button type="button" class="ytlh-ai-action-btn is-primary" data-role="cloze-gen-ai">✨ AI 新语境</button>`;
+        }
+      }
+
       const meaningCue = item.meaning
         ? `<div class="ytlh-review-sub">中文提示：${escapeHtml(item.meaning)}</div>`
         : `<div class="ytlh-review-sub">根据例句语境填回缺失词条（忽略大小写）</div>`;
+
+      const aiHintHtml =
+        source === 'ai' && aiHint && !submitted
+          ? `<div class="ytlh-card-hint">提示：${escapeHtml(aiHint)}</div>`
+          : '';
+
+      const aiErrHtml = aiError ? `<div class="ytlh-ai-chunk-err">${escapeHtml(aiError)}</div>` : '';
+
+      const aiTransHtml =
+        source === 'ai' && submitted && aiTranslation
+          ? `<div class="ytlh-ai-cloze-trans"><span class="ytlh-ai-mini-badge">新句意译</span><span>${escapeHtml(aiTranslation)}</span></div>`
+          : '';
 
       const feedbackHtml = submitted
         ? isCorrect
           ? `<div class="ytlh-review-feedback is-ok">拼写正确！正确答案：${escapeHtml(challenge.displayAnswer)}</div>`
           : `<div class="ytlh-review-feedback is-err">不太对哦，正确答案：${escapeHtml(challenge.displayAnswer)}</div>`
         : !challenge.blanked
-        ? `<div class="ytlh-card-hint">原例句未直接包含该词条，请根据释义直接拼写目标词条。</div>`
+        ? `<div class="ytlh-card-hint">例句未直接包含该词条，请根据释义直接拼写目标词条。</div>`
         : '';
 
       const actionsHtml = submitted
@@ -3538,23 +4318,60 @@
            </div>`
         : `<div class="ytlh-review-actions">
              <button type="button" class="ytlh-secondary-btn" data-role="reveal-cloze">看答案</button>
-             <button type="button" class="ytlh-primary-btn" data-role="submit-cloze">提交检查</button>
+             <button type="button" class="ytlh-primary-btn" data-role="submit-cloze" ${aiLoading ? 'disabled' : ''}>提交检查</button>
            </div>`;
 
       reviewBodyEl.innerHTML = `
         <div class="ytlh-review-wrap">
           ${topbarHtml}
           <div class="ytlh-review-card">
+            <div class="ytlh-review-cloze-bar">
+              ${sourceBadgeHtml}
+              <div class="ytlh-review-cloze-bar-actions">${aiClozeBtnsHtml}</div>
+            </div>
             ${meaningCue}
             <div class="ytlh-review-cloze">${sentenceHtml}</div>
-            <input type="text" class="ytlh-input" data-role="cloze-input" value="${escapeHtml(userInput)}" placeholder="输入缺失的英文单词或短语..." ${submitted ? 'disabled' : ''} />
+            ${aiHintHtml}
+            ${aiErrHtml}
+            <input type="text" class="ytlh-input" data-role="cloze-input" value="${escapeHtml(userInput)}" placeholder="输入缺失的英文单词或短语..." ${submitted || aiLoading ? 'disabled' : ''} />
             ${feedbackHtml}
+            ${aiTransHtml}
             ${actionsHtml}
           </div>
         </div>
       `;
 
       reviewBodyEl.querySelector('[data-role="review-exit"]').addEventListener('click', exitReviewSession);
+      const clozeAskWebBtn = reviewBodyEl.querySelector('[data-role="cloze-ask-gemini-web"]');
+      if (clozeAskWebBtn && AI) {
+        clozeAskWebBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          const prompt = AI.buildWebClozePrompt(item.term, item.meaning, item.sentence);
+          sendPromptToGeminiWeb(prompt, '迁移挖空练习');
+        });
+      }
+      const clozeOpenAiBtn = reviewBodyEl.querySelector('[data-role="cloze-open-ai"]');
+      if (clozeOpenAiBtn) {
+        clozeOpenAiBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          openAiSettingsModal();
+        });
+      }
+      const clozeGenAiBtn = reviewBodyEl.querySelector('[data-role="cloze-gen-ai"]');
+      if (clozeGenAiBtn) {
+        clozeGenAiBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          generateAiClozeForCurrentReview();
+        });
+      }
+      const clozeRestoreBtn = reviewBodyEl.querySelector('[data-role="cloze-restore-orig"]');
+      if (clozeRestoreBtn) {
+        clozeRestoreBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          restoreOriginalClozeForCurrentReview();
+        });
+      }
+
       const clozeInput = reviewBodyEl.querySelector('[data-role="cloze-input"]');
 
       function submitCloze() {
@@ -3565,7 +4382,7 @@
         renderReviewView();
       }
 
-      if (!submitted) {
+      if (!submitted && !aiLoading) {
         reviewBodyEl.querySelector('[data-role="submit-cloze"]').addEventListener('click', submitCloze);
         reviewBodyEl.querySelector('[data-role="reveal-cloze"]').addEventListener('click', () => {
           sess.clozeData.userInput = clozeInput.value.trim();
@@ -3586,7 +4403,7 @@
           }
         });
         setTimeout(() => clozeInput.focus(), 20);
-      } else {
+      } else if (submitted) {
         reviewBodyEl.querySelector('[data-role="to-sentence"]').addEventListener('click', enterSentenceStep);
       }
       return;
@@ -3598,7 +4415,16 @@
         : 0;
       const choiceOk = sess.choiceData ? sess.choiceData.isCorrect !== false : true;
       const clozeOk = sess.clozeData ? Boolean(sess.clozeData.isCorrect) : true;
-      const recommendedRating = FSRS ? FSRS.suggestRating(choiceOk, clozeOk) : 3;
+      const gradeData = sess.gradeData || { loading: false, result: null, error: '', gradedText: '' };
+      const aiGrade = gradeData.result;
+      const aiReady = isAiReady();
+
+      const baseRecommended = FSRS ? FSRS.suggestRating(choiceOk, clozeOk) : 3;
+      const recommendedRating =
+        aiGrade && aiGrade.suggestedRating >= 1 && aiGrade.suggestedRating <= 4
+          ? aiGrade.suggestedRating
+          : baseRecommended;
+
       const previews = FSRS ? FSRS.previewSchedule(item.review?.fsrs) : null;
       const ratingList = FSRS ? FSRS.RATING_META : [
         { value: 1, key: '1', label: '忘记', cls: 'is-again' },
@@ -3621,6 +4447,71 @@
         })
         .join('');
 
+      const webGeminiGradeBtn = `<button type="button" class="ytlh-ai-action-btn" data-role="grade-ask-gemini-web" title="免 API：复制造句批改提示词并打开 Gemini 网页（可用 Google AI Pro）">📋 发 Gemini</button>`;
+      let aiGradeBtnHtml = '';
+      if (AI) {
+        if (!aiReady) {
+          aiGradeBtnHtml = `<span class="ytlh-review-cloze-bar-actions">${webGeminiGradeBtn}<button type="button" class="ytlh-ai-action-btn" data-role="grade-open-ai">⚙ 配 API</button></span>`;
+        } else if (gradeData.loading) {
+          aiGradeBtnHtml = `<span class="ytlh-review-cloze-bar-actions">${webGeminiGradeBtn}<button type="button" class="ytlh-ai-action-btn" disabled>✨ 批改中...</button></span>`;
+        } else {
+          aiGradeBtnHtml = `<span class="ytlh-review-cloze-bar-actions">${webGeminiGradeBtn}<button type="button" class="ytlh-ai-action-btn is-primary" data-role="grade-run-ai">${aiGrade ? '↻ 重新批改' : '✨ AI 三维批改'}</button></span>`;
+        }
+      }
+
+      const scoreCls = (s) => (s >= 4 ? 'is-high' : s >= 3 ? 'is-mid' : 'is-low');
+      const aiGradeHtml = gradeData.error
+        ? `<div class="ytlh-ai-chunk-err">${escapeHtml(gradeData.error)}</div>`
+        : aiGrade
+        ? `
+          <div class="ytlh-ai-grade-card" data-role="ai-grade-card">
+            <div class="ytlh-ai-grade-head">
+              <span class="ytlh-ai-grade-score">总评 ${aiGrade.overallScore}/100</span>
+              <span class="ytlh-ai-grade-verdict">${escapeHtml(aiGrade.verdict)}</span>
+            </div>
+            <div class="ytlh-ai-grade-dims">
+              <div class="ytlh-ai-dim-box">
+                <div class="ytlh-ai-dim-top">
+                  <span>用法准确</span>
+                  <span class="ytlh-ai-dim-score ${scoreCls(aiGrade.usage.score)}">${aiGrade.usage.score}/5</span>
+                </div>
+                <div class="ytlh-ai-dim-comment">${escapeHtml(aiGrade.usage.comment)}</div>
+              </div>
+              <div class="ytlh-ai-dim-box">
+                <div class="ytlh-ai-dim-top">
+                  <span>语法正确</span>
+                  <span class="ytlh-ai-dim-score ${scoreCls(aiGrade.grammar.score)}">${aiGrade.grammar.score}/5</span>
+                </div>
+                <div class="ytlh-ai-dim-comment">${escapeHtml(aiGrade.grammar.comment)}</div>
+              </div>
+              <div class="ytlh-ai-dim-box">
+                <div class="ytlh-ai-dim-top">
+                  <span>表达地道</span>
+                  <span class="ytlh-ai-dim-score ${scoreCls(aiGrade.naturalness.score)}">${aiGrade.naturalness.score}/5</span>
+                </div>
+                <div class="ytlh-ai-dim-comment">${escapeHtml(aiGrade.naturalness.comment)}</div>
+              </div>
+            </div>
+            ${
+              aiGrade.correctedSentence
+                ? `<div class="ytlh-ai-grade-polish">
+                     <div class="ytlh-ai-grade-polish-top">
+                       <span class="ytlh-ai-mini-badge">地道润色</span>
+                       <button type="button" class="ytlh-ai-save-btn" data-role="grade-apply-polish">填入造句框</button>
+                     </div>
+                     <div class="ytlh-ai-grade-polish-text">${escapeHtml(aiGrade.correctedSentence)}</div>
+                   </div>`
+                : ''
+            }
+            ${aiGrade.tip ? `<div class="ytlh-ai-chunk-grammar">💡 ${escapeHtml(aiGrade.tip)}</div>` : ''}
+          </div>
+        `
+        : '';
+
+      const fsrsTitleText = aiGrade
+        ? 'FSRS 记忆评分（AI 已高亮参考档位，点击保存并排期）'
+        : 'FSRS 记忆评分（点击保存造句并自动排期下次复习）';
+
       reviewBodyEl.innerHTML = `
         <div class="ytlh-review-wrap">
           ${topbarHtml}
@@ -3629,13 +4520,17 @@
             ${item.meaning ? `<div class="ytlh-review-sub">${escapeHtml(item.meaning)}</div>` : ''}
             <div class="ytlh-vocab-sentence">原句参考：${escapeHtml(item.sentence || '（无）')}</div>
             <div class="ytlh-field">
-              <label class="ytlh-field-label">
-                可选：用「${escapeHtml(item.term)}」自己造一个英文句子（纯本地记录${pastCount > 0 ? `，已有 ${pastCount} 条历史造句` : ''}）
-              </label>
+              <div class="ytlh-field-head">
+                <label class="ytlh-field-label">
+                  可选：用「${escapeHtml(item.term)}」造英文句${pastCount > 0 ? `（已有 ${pastCount} 条）` : ''}
+                </label>
+                ${aiGradeBtnHtml}
+              </div>
               <textarea class="ytlh-textarea" data-role="sentence-input" placeholder="可留空直接点下方评分... (Ctrl+Enter 用推荐评分保存)">${escapeHtml(sess.sentenceDraft)}</textarea>
             </div>
+            ${aiGradeHtml}
             <div class="ytlh-fsrs-section">
-              <div class="ytlh-fsrs-title">FSRS 记忆评分（点击保存造句并自动排期下次复习）</div>
+              <div class="ytlh-fsrs-title">${fsrsTitleText}</div>
               <div class="ytlh-fsrs-grid">${ratingButtonsHtml}</div>
             </div>
           </div>
@@ -3659,6 +4554,46 @@
         }
       });
 
+      const gradeAskWebBtn = reviewBodyEl.querySelector('[data-role="grade-ask-gemini-web"]');
+      if (gradeAskWebBtn && AI) {
+        gradeAskWebBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          sess.sentenceDraft = sentTextarea.value;
+          const userSent = sentTextarea.value.trim();
+          if (!userSent) {
+            showToast('请先输入你造的英文句子，再发给 Gemini 批改', true);
+            sentTextarea.focus();
+            return;
+          }
+          const prompt = AI.buildWebGradePrompt(item.term, item.meaning, item.sentence, userSent);
+          sendPromptToGeminiWeb(prompt, '造句三维批改');
+        });
+      }
+      const gradeOpenAiBtn = reviewBodyEl.querySelector('[data-role="grade-open-ai"]');
+      if (gradeOpenAiBtn) {
+        gradeOpenAiBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          openAiSettingsModal();
+        });
+      }
+      const gradeRunAiBtn = reviewBodyEl.querySelector('[data-role="grade-run-ai"]');
+      if (gradeRunAiBtn) {
+        gradeRunAiBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          sess.sentenceDraft = sentTextarea.value;
+          runAiGradeForCurrentReview();
+        });
+      }
+      const applyPolishBtn = reviewBodyEl.querySelector('[data-role="grade-apply-polish"]');
+      if (applyPolishBtn && aiGrade?.correctedSentence) {
+        applyPolishBtn.addEventListener('click', (e) => {
+          e.currentTarget.blur();
+          sess.sentenceDraft = aiGrade.correctedSentence;
+          sentTextarea.value = aiGrade.correctedSentence;
+          showToast('已填入 AI 润色后的地道例句', false);
+        });
+      }
+
       const fsrsBtns = reviewBodyEl.querySelectorAll('[data-fsrs-rating]');
       for (let i = 0; i < fsrsBtns.length; i++) {
         fsrsBtns[i].addEventListener('click', (e) => {
@@ -3667,7 +4602,9 @@
         });
       }
 
-      setTimeout(() => sentTextarea.focus(), 20);
+      if (!gradeData.loading && !aiGrade) {
+        setTimeout(() => sentTextarea.focus(), 20);
+      }
     }
   }
 
@@ -3720,6 +4657,7 @@
 
   function clearPhraseDetectState() {
     state.phraseDetectSeq += 1;
+    state.aiChunkSeq += 1;
     if (state.phraseDetect) {
       const prevIdx = state.phraseDetect.sentenceIndex;
       state.phraseDetect = null;
@@ -3795,6 +4733,149 @@
     openCollectCard(item.surfaceText || item.matchedPhrase, state.phraseDetect.sentenceObj);
   }
 
+  function buildAiChunkSectionHtml(savedSet) {
+    if (!AI || !state.phraseDetect) return '';
+    const aiState = state.phraseDetect.aiChunks;
+    const ready = isAiReady();
+
+    let actionBtnHtml = '';
+    if (!ready) {
+      actionBtnHtml = `<button type="button" class="ytlh-ai-action-btn" data-role="ai-chunk-open-settings">⚙ 配置 AI 解锁</button>`;
+    } else if (aiState?.loading) {
+      actionBtnHtml = `<button type="button" class="ytlh-ai-action-btn" disabled>✨ 拆解中...</button>`;
+    } else if (aiState?.data) {
+      actionBtnHtml = `<button type="button" class="ytlh-ai-action-btn" data-role="ai-chunk-run" data-force="1">↻ 重新拆解</button>`;
+    } else {
+      actionBtnHtml = `<button type="button" class="ytlh-ai-action-btn is-primary" data-role="ai-chunk-run">✨ AI 语块拆解</button>`;
+    }
+
+    let bodyHtml = '';
+    if (!ready) {
+      bodyHtml = `<div class="ytlh-ai-chunk-hint">可选功能：配置自己的大模型 Key 后，可深度拆解本句地道口语语块、句式与语境释义。</div>`;
+    } else if (aiState?.loading) {
+      bodyHtml = `<div class="ytlh-ai-chunk-hint">正在请求 ${escapeHtml(state.aiConfig.model)} 拆解本句语块...</div>`;
+    } else if (aiState?.error) {
+      bodyHtml = `<div class="ytlh-ai-chunk-err">${escapeHtml(aiState.error)}</div>`;
+    } else if (aiState?.data) {
+      const { translation, chunks, grammarNote } = aiState.data;
+      const transHtml = translation
+        ? `<div class="ytlh-ai-chunk-trans"><span class="ytlh-ai-mini-badge">意译</span><span>${escapeHtml(translation)}</span></div>`
+        : '';
+      const cardsHtml = (chunks || [])
+        .map((c, idx) => {
+          const isSaved = savedSet.has(VocabStore.normalizeTerm(c.phrase));
+          const surfaceDiff =
+            c.surface &&
+            VocabStore.normalizeTerm(c.surface) !== VocabStore.normalizeTerm(c.phrase);
+          return `
+            <div class="ytlh-ai-chunk-card">
+              <div class="ytlh-ai-chunk-card-top">
+                <div class="ytlh-ai-chunk-phrase-wrap">
+                  <span class="ytlh-ai-chunk-phrase">${escapeHtml(c.phrase)}</span>
+                  ${surfaceDiff ? `<span class="ytlh-detect-surface">句中：${escapeHtml(c.surface)}</span>` : ''}
+                </div>
+                <button type="button" class="ytlh-ai-save-btn${isSaved ? ' is-saved' : ''}" data-ai-chunk-save="${idx}">
+                  ${isSaved ? '已收藏' : '+ 收藏'}
+                </button>
+              </div>
+              ${c.meaning ? `<div class="ytlh-ai-chunk-meaning">${escapeHtml(c.meaning)}</div>` : ''}
+              ${c.note ? `<div class="ytlh-ai-chunk-note">${escapeHtml(c.note)}</div>` : ''}
+            </div>
+          `;
+        })
+        .join('');
+      const grammarHtml = grammarNote
+        ? `<div class="ytlh-ai-chunk-grammar">💡 ${escapeHtml(grammarNote)}</div>`
+        : '';
+      bodyHtml = `${transHtml}<div class="ytlh-ai-chunk-list">${cardsHtml}</div>${grammarHtml}`;
+    } else {
+      bodyHtml = `<div class="ytlh-ai-chunk-hint">点击上方按钮，由 AI 提取本句地道口语语块并一键加入生词本。</div>`;
+    }
+
+    return `
+      <div class="ytlh-ai-chunk-section" data-role="ai-chunk-section">
+        <div class="ytlh-ai-chunk-header">
+          <span class="ytlh-ai-chunk-title">✨ AI 语块拆解</span>
+          <div class="ytlh-review-cloze-bar-actions">
+            <button type="button" class="ytlh-ai-action-btn" data-role="ai-chunk-ask-gemini-web" title="免 API：复制本句精讲提示词并打开 Gemini 网页（可用 Google AI Pro）">📋 问 Gemini</button>
+            ${actionBtnHtml}
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  async function runAiChunkBreakdownForDetected(forceRefresh = false) {
+    if (!AI || !state.phraseDetect) return;
+    if (!isAiReady()) {
+      showToast('请先配置并启用 AI 增强', true);
+      openAiSettingsModal();
+      return;
+    }
+
+    const detectRef = state.phraseDetect;
+    const mySeq = ++state.aiChunkSeq;
+    detectRef.aiChunks = { loading: true, data: null, error: '' };
+    renderPhraseDetectPanel();
+
+    try {
+      const data = await AI.analyzeSentenceChunks(detectRef.sentenceObj.text, state.aiConfig, {
+        force: forceRefresh
+      });
+      if (mySeq !== state.aiChunkSeq || state.phraseDetect !== detectRef) return;
+      detectRef.aiChunks = { loading: false, data, error: '' };
+      renderPhraseDetectPanel();
+    } catch (err) {
+      if (mySeq !== state.aiChunkSeq || state.phraseDetect !== detectRef) return;
+      detectRef.aiChunks = {
+        loading: false,
+        data: null,
+        error: err?.message || 'AI 语块拆解失败'
+      };
+      renderPhraseDetectPanel();
+    }
+  }
+
+  function bindAiChunkSectionEvents() {
+    if (!detectBodyEl || !state.phraseDetect) return;
+    const askGeminiWebBtn = detectBodyEl.querySelector('[data-role="ai-chunk-ask-gemini-web"]');
+    if (askGeminiWebBtn && AI) {
+      askGeminiWebBtn.addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        const idx = state.phraseDetect.sentenceIndex;
+        const prevText = idx > 0 ? state.sentences[idx - 1]?.text || '' : '';
+        const nextText = idx + 1 < state.sentences.length ? state.sentences[idx + 1]?.text || '' : '';
+        const prompt = AI.buildWebChunkPrompt(state.phraseDetect.sentenceObj.text, prevText, nextText);
+        sendPromptToGeminiWeb(prompt, '语块精讲');
+      });
+    }
+    const openSettingsBtn = detectBodyEl.querySelector('[data-role="ai-chunk-open-settings"]');
+    if (openSettingsBtn) {
+      openSettingsBtn.addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        openAiSettingsModal();
+      });
+    }
+    const runBtn = detectBodyEl.querySelector('[data-role="ai-chunk-run"]');
+    if (runBtn) {
+      runBtn.addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        runAiChunkBreakdownForDetected(e.currentTarget.dataset.force === '1');
+      });
+    }
+    const saveBtns = detectBodyEl.querySelectorAll('[data-ai-chunk-save]');
+    for (let i = 0; i < saveBtns.length; i++) {
+      saveBtns[i].addEventListener('click', (e) => {
+        e.currentTarget.blur();
+        const idx = Number(e.currentTarget.dataset.aiChunkSave);
+        const chunk = state.phraseDetect?.aiChunks?.data?.chunks?.[idx];
+        if (!chunk) return;
+        openCollectCard(chunk.phrase, state.phraseDetect.sentenceObj, chunk.meaning);
+      });
+    }
+  }
+
   function renderPhraseDetectPanel() {
     if (!detectBodyEl || !state.phraseDetect) return;
     const { sentenceIndex, sentenceObj, matches, items, focusedIndex } = state.phraseDetect;
@@ -3817,13 +4898,22 @@
       ? `<div class="ytlh-detect-sentence-preview">${previewHtml}</div>`
       : '';
 
+    const aiChunkSectionHtml = buildAiChunkSectionHtml(savedSet);
+
     if (items.length === 0) {
       detectBodyEl.innerHTML = `
         ${previewBlock}
-        <div class="ytlh-detect-empty">本句未检测到已知短语</div>
+        <div class="ytlh-detect-scroll-wrap">
+          <div class="ytlh-detect-empty">离线短语库未检测到已知短语</div>
+          ${aiChunkSectionHtml}
+        </div>
         <div class="ytlh-detect-hint"><kbd class="ytlh-kbd">B</kbd>/<kbd class="ytlh-kbd">Esc</kbd> 关闭 · <kbd class="ytlh-kbd">Tab</kbd> 下一模块</div>
       `;
+      bindAiChunkSectionEvents();
       applySurfaceLayout('fs_detect');
+      if (state.isFullscreen) {
+        window.requestAnimationFrame(() => syncSurfaceGlass('fs_detect', true));
+      }
       return;
     }
 
@@ -3849,7 +4939,10 @@
 
     detectBodyEl.innerHTML = `
       ${previewBlock}
-      <div class="ytlh-detect-list" data-role="detect-list">${listHtml}</div>
+      <div class="ytlh-detect-scroll-wrap">
+        <div class="ytlh-detect-list" data-role="detect-list">${listHtml}</div>
+        ${aiChunkSectionHtml}
+      </div>
       <div class="ytlh-detect-hint">
         <kbd class="ytlh-kbd">↑</kbd><kbd class="ytlh-kbd">↓</kbd> 切换 ·
         <kbd class="ytlh-kbd">Enter</kbd> 收藏 ·
@@ -3857,6 +4950,8 @@
         <kbd class="ytlh-kbd">Tab</kbd> 下一模块
       </div>
     `;
+
+    bindAiChunkSectionEvents();
 
     const itemBtns = detectBodyEl.querySelectorAll('.ytlh-detect-item');
     for (let i = 0; i < itemBtns.length; i++) {
@@ -3961,7 +5056,8 @@
       sentenceObj,
       matches,
       items,
-      focusedIndex: 0
+      focusedIndex: 0,
+      aiChunks: null
     };
 
     applyDetectedUnderlines(targetIdx, false);
@@ -4150,7 +5246,21 @@
     // Never trigger ANY shortcut when any input/textarea/contenteditable/YouTube search box is focused
     if (isEditableEvent(e)) return;
 
-    // While collect modal card is open: Esc closes it, H hides all, other keys stay blocked
+    // While AI settings modal or collect modal card is open: Esc closes it, H hides all, other keys stay blocked
+    if (state.aiSettingsOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeAiSettingsModal();
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      return;
+    }
+
     if (state.collectCard) {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -4363,7 +5473,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (isEditableEvent(e)) return;
 
-    if (state.collectCard || state.isDragging || state.isResizing) {
+    if (state.aiSettingsOpen || state.collectCard || state.isDragging || state.isResizing) {
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();

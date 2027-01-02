@@ -2,8 +2,8 @@
 
 > **最后更新时间**：2027-01-02
 > **项目根目录**：`ListenLoop/`（项目根目录）
-> **当前扩展版本**：`0.6.0`（Manifest V3）
-> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI、337 不规则动词还原与短语库扩容（17,047 条）、显示模式重构、`B` 键实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析、`S` 键全局解耦、Phase 5（纯离线 FSRS-4.5 遗忘曲线 + 4 档评分 + JSON 导入智能合并）以及 Phase 6（双语字幕：时间重叠对齐 + 悬停防依赖/常显模式 + `Z` 键 + 原生 ⚙️ 菜单自动捕获中文/自动翻译）均已完成编码、自动化回归与 Edge 实机验收。**
+> **当前扩展版本**：`0.7.0`（Manifest V3）
+> **当前进度总览**：**MVP 阶段 1 ～ 4、液态玻璃 UI、337 不规则动词还原与短语库扩容（17,047 条）、显示模式重构、`B` 键实时定位、广告切正文纯原生 CC 响应体拦截 + 多格式解析、`S` 键全局解耦、Phase 5（纯离线 FSRS-4.5 + 4 档评分 + JSON 导入合并）、Phase 6（双语字幕 + 原生 ⚙️ 菜单自动捕获）以及 Phase 7（可选 BYOK 大模型 API 增强：MV3 透明代理 + 9 家预设含 Google Gemini + 一键拉取模型列表 + AI 语块拆解 + 可选按句 AI 精译 + 复习 AI 新语境挖空 + 造句三维批改）均已完成编码、自动化回归与 Edge 实机验收。**
 
 ---
 
@@ -33,7 +33,7 @@ ListenLoop/
 ├── AGENTS.md                 # 本交接文档
 ├── LICENSE                   # MIT License (1,080 B)
 ├── README.md                 # 项目说明、功能清单、安装步骤、快捷键表与致谢
-├── manifest.json             # MV3 配置（name: ListenLoop, v0.6.0，storage 权限，MAIN + ISOLATED 脚本，WAR 资源） (1,059 B)
+├── manifest.json             # MV3 配置（name: ListenLoop, v0.7.0，storage 权限，可选 BYOK 域名 host_permissions，background SW，MAIN + ISOLATED 脚本，WAR 资源） (1,273 B)
 ├── data/
 │   ├── dict.json             # 离线单词库：18,777 词，788,477 B (770.00 KB)，懒加载
 │   └── phrases.json          # 离线短语库：17,047 条，634,861 B (619.98 KB)，懒加载
@@ -42,15 +42,18 @@ ListenLoop/
 │   ├── icon48.png            # (942 B)
 │   └── icon128.png           # (2,147 B)
 └── src/
+    ├── background.js         # MV3 Service Worker：仅响应 YTLH_AI_REQUEST 的本地透明 CORS 代理（支持 GET/POST，仅放行 https:// 与本机 localhost/127.0.0.1，带超时控制） (4,351 B)
     ├── page-bridge.js        # MAIN world (document_start)：hook fetch/XHR 直接拦截 /api/timedtext 响应体（英/中文）、纯原生 CC 与 ⚙️ 菜单自动捕获中文、广告/videoId 监听 (48,288 B)
     ├── subtitle-parser.js    # json3/srv3/xml/vtt 自适应解析、ASR 标记清洗、自然句合并、双语时间重叠对齐 (24,051 B)
     ├── dict-service.js       # 单词/短语双库懒加载、337 不规则动词+后缀词形还原、短语归一化/包含匹配、整句扫描、复习干扰项抽取 (43,955 B)
     ├── fsrs.js               # 纯离线 FSRS-4.5 遗忘曲线调度器（4 状态、4 档评分、预览排期、向后兼容旧词条） (12,851 B)
     ├── vocab-store.js        # chrome.storage.local 生词本读写、去重、编辑/删除、JSON 导入智能合并、JSON & UTF-8 BOM CSV 导出 (15,161 B)
     ├── review-engine.js      # 纯离线 FSRS 优先级队列与三阶段复习逻辑（选择题、智能挖空、造句 + 4 档评分、今日进度持久化） (15,626 B)
+    ├── ai-service.js         # 可选 BYOK OpenAI 兼容大模型引擎（默认关闭 0 请求、9 家预设含 Gemini、URL 归一化、GET /models 拉取模型、抗 <think> JSON 解析、数组报错兼容、语块拆解/按句精译/新语境挖空/三维批改、免 API Gemini 网页 Prompt 构建与会话缓存）
+    ├── gemini-autofill.js    # 仅在 gemini.google.com 生效的一次性待填提示词自动填充脚本（60 秒 TTL、用完即删，零副作用）
     ├── liquid-glass.js       # 移植自 shuding/liquid-glass (MIT) 的 SVG 位移滤镜模块，仅作用于面板和弹窗 (13,545 B)
-    ├── content.js            # ISOLATED world：窗口单面板 + 全屏独立单模块 + 统一悬浮小球 + 全局 S 键解耦 + 双语字幕(Z) + FSRS 复习与 JSON 导入 UI (177,278 B)
-    └── panel.css             # Shadow DOM 内独立深色液态玻璃样式表（含 FSRS 4 档评分按钮、到期徽章、双语悬停模糊与浅色模式高对比 Toast） (38,609 B)
+    ├── content.js            # ISOLATED world：窗口单面板 + 全屏独立单模块 + 统一悬浮小球 + 全局 S 键解耦 + 双语字幕(Z) + FSRS 复习 + 可选 BYOK AI 增强 UI (217,234 B)
+    └── panel.css             # Shadow DOM 内独立深色液态玻璃样式表（含 FSRS 4 档评分、双语悬停模糊、浅色高对比 Toast 与 Phase 7 AI 弹窗/卡片样式） (51,239 B)
 ```
 
 ---
@@ -198,6 +201,7 @@ ListenLoop/
      }
      ```
    - `ytlh_review_daily`：`{ date: "YYYY-MM-DD", reviewedIds: [], correctCount: 0, totalAnswered: 0 }`
+   - `ytlh_ai_config`：`{ enabled: false, presetId: "deepseek", baseUrl: "...", apiKey: "", model: "...", temperature: 0.3 }`（默认关闭；Key 仅存本地 `chrome.storage.local`，由 `background.js` 直连用户指定端点）
 
 ---
 
@@ -261,10 +265,17 @@ ListenLoop/
 - **防依赖三模式（`Z` 键）**：`仅英文 (off) → 悬停中文 (peek) → 常显双语 (show)` 循环切换并持久化；`peek` 模式下悬停或单击单句解锁，不触发跳转；开启盲听 `V` 同步遮挡英中两行。
 - **方案 A 原生菜单自动触发**：直连受 POT 限制时，自动静默点原生 ⚙️ 设置 → 字幕 → 原生中文 / 自动翻译 → 中文（简体）（兼容中/英文 YouTube 界面，0 次 `player.setOption` 调用），拦截响应体后自动关菜单并恢复 CC 原状态；浅色模式下 Toast 清晰可读。
 
+### 7.10 Phase 7：可选 BYOK 大模型 API 增强验收（12/12 单测 + 6/6 Edge 无头 E2E + Edge 实机验收通过）
+- **默认纯离线零干扰**：首次加载或关闭 AI 开关时，零外部网络请求、字幕行不显示 `AI 译` 按钮、原有全部离线功能照常运行。
+- **BYOK 配置、拉取模型与防穿透**：点击顶部 `AI` 按钮弹出液态玻璃设置窗，支持 9 家 OpenAI 兼容预设（Google Gemini / DeepSeek / OpenAI / SiliconFlow / 智谱 GLM / 通义千问 / OpenRouter / 本机 Ollama 免 Key / 自定义），支持「拉取模型」一键查询 `GET /models` 实时选型、数组报错详情展示与测试连接，弹窗输入框内打字与按键零穿透 YouTube。
+- **AI 语块拆解与一键收藏**：按 `B` 打开短语检测，点击「✨ AI 语块拆解」提取地道语块、意译与句式提示；点击「+ 收藏」打开收藏弹窗并自动预填 AI 语境释义，保存后状态立即切换为「已收藏」。
+- **可选按句 AI 精译**：启用 AI 后字幕卡片右侧出现 `AI 译` 按钮，点击不跳转进度，结合前后句上下文在句末渲染 `[AI 译]` 与语气点拨，支持折叠、同会话缓存及盲听模式 `V` 同步遮挡。
+- **复习 AI 新语境挖空 & 三维批改**：第 2 步可点「✨ AI 新语境」生成全新场景例句挖空（提交后展示新例句译文，支持「换一句」与「回原句」）；第 3 步可点「✨ AI 三维批改」查看用法/语法/地道度 3 维得分卡、地道润色版（「填入造句框」一键替换）与参考 FSRS 评分。
+
 ---
 
 ## 8. 后续迭代待办
 - [x] ~~Phase 5：接入开源 FSRS 遗忘曲线算法 + 4 档评分 + JSON 导入合并~~（已完成，`v0.5.0`）
 - [x] ~~Phase 6：双语字幕（原生中文轨 / 自动翻译 + 原生菜单自动捕获 + 悬停防依赖）~~（已完成，`v0.6.0`）
-- [ ] Phase 7：接入大模型 API（BYOK 自填 Key）：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句（可选按句 AI 翻译）
+- [x] ~~Phase 7：接入大模型 API（BYOK 自填 Key）：AI 语块拆解、AI 新语境挖空例句、AI 三维批改造句、可选按句 AI 精译 + 一键拉取模型~~（已完成实机验收，`v0.7.0`）
 - [ ] Phase 8：移动端纯前端 PWA 复习网页（JSON 导入/导出同步生词，复用 FSRS 引擎），后续再考虑安卓 App

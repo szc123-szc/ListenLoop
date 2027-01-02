@@ -1,9 +1,17 @@
 {
   "manifest_version": 3,
   "name": "ListenLoop",
-  "version": "0.6.0",
-  "description": "配合 YouTube 网页版逐句精听的纯本地离线英语学习扩展：双语字幕精听、短语检测、离线生词本与 FSRS 三阶段复习",
+  "version": "0.7.0",
+  "description": "配合 YouTube 网页版逐句精听的本地优先英语学习扩展：双语字幕精听、短语检测、离线生词本、FSRS 复习与可选 BYOK 大模型 AI 增强",
   "permissions": ["storage"],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -24,9 +32,15 @@
         "src/fsrs.js",
         "src/vocab-store.js",
         "src/review-engine.js",
+        "src/ai-service.js",
         "src/liquid-glass.js",
         "src/content.js"
       ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["src/gemini-autofill.js"],
       "run_at": "document_idle"
     }
   ],

@@ -1131,6 +1131,47 @@
       return false;
     }
 
+    // Guard against high-false-positive 2-word "be + preposition/function word" idiom entries
+    // (e.g. "Today, we are in a car park." falsely matching "be in => 到达；执政").
+    // Keep them only when used standalone as a predicate at clause/sentence end (e.g. "It's over.", "The show is on."),
+    // while freeing the preposition token so real phrases like "in trouble" / "on time" can match cleanly.
+    const PREDICATE_ONLY_BE_PHRASES = new Set([
+      'be in',
+      'be on',
+      'be about',
+      'be with',
+      'be over',
+      'be off',
+      'be up'
+    ]);
+    const CLAUSE_END_FOLLOWERS = new Set([
+      'and', 'but', 'or', 'so', 'yet', 'now', 'too', 'again', 'already', 'anymore', 'though', 'because', 'when', 'if'
+    ]);
+
+    function shouldSuppressNoisyBePhrase(phrase, i, j) {
+      if (phrase === 'be to') {
+        return true;
+      }
+      if (phrase === 'be it') {
+        // Only allow literal subjunctive "be it" (e.g. "so be it"), never interrogative "is it / was it"
+        return tokens[i]?.lower !== 'be';
+      }
+      if (!PREDICATE_ONLY_BE_PHRASES.has(phrase)) {
+        return false;
+      }
+      // Standalone at sentence end or before clause punctuation (.,!?;:) -> keep
+      if (j >= tokens.length - 1 || hasBreakAfter[j]) {
+        return false;
+      }
+      // Followed by a clause conjunction or sentence-final adverb (e.g. "it is over now", "I am off and...") -> keep
+      const nextLower = tokens[j + 1]?.lower || '';
+      if (CLAUSE_END_FOLLOWERS.has(nextLower)) {
+        return false;
+      }
+      // Otherwise it's followed by a noun phrase / object (e.g. "are in a car park", "is on the table") -> suppress
+      return true;
+    }
+
     // 2. Phase A: Exact & Tight-Normalized matches (windows of 2..6 tokens)
     const phaseACandidates = [];
     const maxWin = Math.min(6, tokens.length);
@@ -1148,6 +1189,9 @@
         for (let v = 0; v < variants.length; v++) {
           const { phrase, tier } = variants[v];
           if (Object.prototype.hasOwnProperty.call(map, phrase)) {
+            if (shouldSuppressNoisyBePhrase(phrase, i, j)) {
+              continue;
+            }
             phaseACandidates.push({
               start,
               end,
